@@ -1,0 +1,75 @@
+name: release
+
+# Runs only for tags that a maintainer pushed. It builds the files, checks them,
+# attests their provenance and creates a DRAFT release. A maintainer reviews and
+# publishes the draft by hand.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tests
+        run: python3 -I -m unittest discover -s tests -t tests
+      - name: Version matches tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          v=$(python3 -I -c "import sys; sys.path.insert(0, '.'); import skillgatehouse; print(skillgatehouse.__version__)")
+          test "v$v" = "$TAG" || { echo "tag $TAG does not match version $v"; exit 1; }
+      - name: Build (standard library only, reproducible)
+        run: python3 -I tools/build_release.py --out dist --skill-dir "$RUNNER_TEMP/skill"
+      - name: Self-scan of the built skill
+        run: >
+          python3 -I run.py scan "$RUNNER_TEMP/skill/skillgatehouse"
+          --baseline .github/selfscan-baseline.json --fail-on yellow --no-emoji
+      - name: Checksums
+        run: cd dist && sha256sum -c SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  attest-and-draft:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - name: Find the SBOM
+        id: sbom
+        run: echo "path=$(ls dist/*.spdx.json)" >> "$GITHUB_OUTPUT"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.zip
+            dist/*.whl
+            dist/*.spdx.json
+            dist/SHA256SUMS
+      - uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-path: dist/*.zip
+          sbom-path: ${{ steps.sbom.outputs.path }}
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: gh release create "$TAG" dist/* --repo "$REPO" --draft --verify-tag --title "$TAG" --notes-file dist/SHA256SUMS

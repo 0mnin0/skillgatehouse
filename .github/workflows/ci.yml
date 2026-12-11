@@ -1,0 +1,78 @@
+name: ci
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: tests (Python ${{ matrix.python }}, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python: ["3.9", "3.10", "3.11", "3.12", "3.13"]
+        # setup-python has no 3.9 build for the newest Ubuntu image; test 3.9 on an older one.
+        exclude:
+          - os: ubuntu-latest
+            python: "3.9"
+        include:
+          - os: ubuntu-24.04
+            python: "3.9"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Unit tests (standard library only, nothing is installed)
+        run: python -I -m unittest discover -s tests -t tests -v
+
+  false-positives:
+    name: false-positive corpus (official Anthropic skills)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: anthropics/skills
+          path: corpus
+          persist-credentials: false
+      - name: Every official skill must be green
+        env:
+          SKILLGATEHOUSE_FP_CORPUS: ${{ github.workspace }}/corpus/skills
+        run: python3 -I -m unittest discover -s tests -t tests -p test_false_positives.py -v
+
+  self-scan:
+    name: self-scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the skill exactly as it is released
+        run: python3 -I tools/build_release.py --out "$RUNNER_TEMP/dist" --skill-dir "$RUNNER_TEMP/skill"
+      - name: Scan the released skill (only reviewed pattern definitions may appear)
+        run: >
+          python3 -I run.py scan "$RUNNER_TEMP/skill/skillgatehouse"
+          --baseline .github/selfscan-baseline.json --fail-on yellow --no-emoji
+      # tests/ holds harmless look-alike attack fixtures by design; the package is checked above.
+      - name: Scan everything else in the repository
+        run: >
+          python3 -I run.py scan . --fail-on yellow --no-emoji
+          --exclude 'skillgatehouse/*' --exclude 'tests/*' --exclude '.git/*'

@@ -1,0 +1,68 @@
+name: skillgatehouse
+description: Check AI agent skills, plugins, hooks and MCP configs for hidden instructions, malicious code and tampered copies. Read-only, no dependencies.
+author: skillgatehouse
+branding:
+  icon: shield
+  color: green
+
+inputs:
+  path:
+    description: Folder to scan, relative to the workspace.
+    default: "."
+  fail-on:
+    description: Fail the step when the result is at least this level (red, yellow or never).
+    default: red
+  sarif-file:
+    description: Where to write the SARIF report (upload it with github/codeql-action/upload-sarif).
+    default: skillgatehouse.sarif
+  baseline:
+    description: Optional reviewed baseline file. Never point this at a file from an untrusted pull request.
+    default: ""
+  exclude:
+    description: Optional glob patterns to skip, one per line. Skipped paths are listed in the report.
+    default: ""
+
+outputs:
+  verdict:
+    description: green, yellow or red
+    value: ${{ steps.scan.outputs.verdict }}
+  sarif-file:
+    description: Path of the SARIF report
+    value: ${{ steps.scan.outputs.sarif-file }}
+
+runs:
+  using: composite
+  steps:
+    - id: scan
+      shell: bash
+      # Inputs reach the script only through environment variables, never through
+      # ${{ }} inside the script, so input text cannot inject shell commands.
+      env:
+        SGH_PATH: ${{ inputs.path }}
+        SGH_FAIL_ON: ${{ inputs.fail-on }}
+        SGH_SARIF: ${{ inputs.sarif-file }}
+        SGH_BASELINE: ${{ inputs.baseline }}
+        SGH_EXCLUDE: ${{ inputs.exclude }}
+      run: |
+        set -euo pipefail
+        case "$SGH_FAIL_ON" in red|yellow|never) ;; *) echo "fail-on must be red, yellow or never"; exit 2 ;; esac
+        args=(scan "$SGH_PATH" --no-emoji --fail-on "$SGH_FAIL_ON" --sarif-file "$SGH_SARIF" --json-file "$RUNNER_TEMP/skillgatehouse.json")
+        if [ -n "$SGH_BASELINE" ]; then args+=(--baseline "$SGH_BASELINE"); fi
+        while IFS= read -r g; do
+          if [ -n "$g" ]; then args+=(--exclude "$g"); fi
+        done <<< "$SGH_EXCLUDE"
+        status=0
+        python3 -I "$GITHUB_ACTION_PATH/run.py" "${args[@]}" || status=$?
+        verdict=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["verdict"])' "$RUNNER_TEMP/skillgatehouse.json" 2>/dev/null || echo unknown)
+        echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
+        echo "sarif-file=$SGH_SARIF" >> "$GITHUB_OUTPUT"
+        # Summary holds only the verdict and counts, never text copied from scanned files.
+        python3 -I -c 'import json, sys
+        d = json.load(open(sys.argv[1], encoding="utf-8"))
+        c = d["counts"]
+        print("### skillgatehouse: %s" % d["verdict"].upper())
+        print("")
+        print("| critical | high | medium | low |")
+        print("| --- | --- | --- | --- |")
+        print("| %d | %d | %d | %d |" % (c["critical"], c["high"], c["medium"], c["low"]))' "$RUNNER_TEMP/skillgatehouse.json" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+        exit "$status"
