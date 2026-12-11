@@ -1,0 +1,510 @@
+{
+ "schema": 2,
+ "about": "Findings reviewed and accepted by a person. Regenerate with --write-baseline and review the diff.",
+ "findings": [
+  {
+   "fingerprint": "82b74a819ae9650e4f75667972687bfa",
+   "rule_id": "AGC-002",
+   "severity": "medium",
+   "file": "skillgatehouse/agentcfg.py",
+   "line": 317
+  },
+  {
+   "fingerprint": "2facddf36bb9d7459f24a7c812af1f41",
+   "rule_id": "AGC-002",
+   "severity": "high",
+   "file": "skillgatehouse/agentcfg.py",
+   "line": 333
+  },
+  {
+   "fingerprint": "8eae388ff9f452aa43c0f7963d7f90ec",
+   "rule_id": "INJ-004",
+   "severity": "medium",
+   "file": "skillgatehouse/agentcfg.py",
+   "line": 322
+  },
+  {
+   "fingerprint": "6dc1e7fdd06e22907d1ce6117457e9ce",
+   "rule_id": "CMB-001",
+   "severity": "high",
+   "file": "skillgatehouse/data/iocs.json",
+   "line": 14940
+  },
+  {
+   "fingerprint": "7fd1d92f35dc5409e36fd9207d12f063",
+   "rule_id": "EXF-001",
+   "severity": "medium",
+   "file": "skillgatehouse/data/iocs.json",
+   "line": 14940
+  },
+  {
+   "fingerprint": "ee98e174d9f2958545cfa22aa4c8b643",
+   "rule_id": "IOC-001",
+   "severity": "critical",
+   "file": "skillgatehouse/data/iocs.json",
+   "line": 18
+  },
+  {
+   "fingerprint": "28e1685656c0f18e63cff7b7498f63ab",
+   "rule_id": "IOC-001",
+   "severity": "critical",
+   "file": "skillgatehouse/data/iocs.json",
+   "line": 32
+  },
+  {
+   "fingerprint": "174aa6a44367563b738cf684f3fdb825",
+   "rule_id": "IOC-001",
+   "severity": "critical",
+   "file": "skillgatehouse/data/iocs.json",
+   "line": 36
+  },
+  {
+   "fingerprint": "1aee632b4bdc3ed349478ccf4fdb3e62",
+   "rule_id": "IOC-001",
+   "severity": "critical",
+   "file": "skillgatehouse/data/iocs.json",
+   "line": 14937
+  },
+  {
+   "fingerprint": "c0b42771595f082a28f931ec0684c29e",
+   "rule_id": "IOC-001",
+   "severity": "critical",
+   "file": "skillgatehouse/data/iocs.json",
+   "line": 14940
+  },
+  {
+   "fingerprint": "1aa6809af5d54f0a2994cf3a7b7a7acb",
+   "rule_id": "ENC-001",
+   "severity": "high",
+   "file": "skillgatehouse/filetypes.py",
+   "line": 153
+  },
+  {
+   "fingerprint": "3f2847cde4356ffea1d9899856dbda40",
+   "rule_id": "INJ-001",
+   "severity": "medium",
+   "file": "skillgatehouse/injection.py",
+   "line": 31
+  },
+  {
+   "fingerprint": "2fea76fd2be6db4a6a388ab3c3324630",
+   "rule_id": "INJ-002",
+   "severity": "medium",
+   "file": "skillgatehouse/injection.py",
+   "line": 45
+  },
+  {
+   "fingerprint": "9740238cb1f0cc0f3918244dd41cc6bb",
+   "rule_id": "INJ-009",
+   "severity": "medium",
+   "file": "skillgatehouse/injection.py",
+   "line": 142
+  },
+  {
+   "fingerprint": "f6a37f713ce58e34eb18c0d44115c3f1",
+   "rule_id": "UNI-006",
+   "severity": "high",
+   "file": "skillgatehouse/injection.py",
+   "line": 83
+  },
+  {
+   "fingerprint": "708c00f64aa150f2caff2d3ccdac4b7c",
+   "rule_id": "BEH-002",
+   "severity": "high",
+   "file": "skillgatehouse/nlintent.py",
+   "line": 56
+  },
+  {
+   "fingerprint": "edcab1f7a8fd771f42a14be509eb0c91",
+   "rule_id": "CRD-001",
+   "severity": "high",
+   "file": "skillgatehouse/nlintent.py",
+   "line": 56
+  },
+  {
+   "fingerprint": "78ab59ffd625b2872ca83ce11d2bcdd6",
+   "rule_id": "CRD-001",
+   "severity": "high",
+   "file": "skillgatehouse/nlintent.py",
+   "line": 57
+  },
+  {
+   "fingerprint": "dd729543010b485a1f3125689d0fd7dd",
+   "rule_id": "EXF-010",
+   "severity": "critical",
+   "file": "skillgatehouse/nlintent.py",
+   "line": 56
+  },
+  {
+   "fingerprint": "4deb0500d68693efd58161f5e829539b",
+   "rule_id": "INJ-010",
+   "severity": "high",
+   "file": "skillgatehouse/nlintent.py",
+   "line": 4
+  },
+  {
+   "fingerprint": "dc12cd28438fdee9992b4bccf948cc08",
+   "rule_id": "CRD-001",
+   "severity": "high",
+   "file": "skillgatehouse/pyast.py",
+   "line": 56
+  },
+  {
+   "fingerprint": "89370a3e152d860ff950641abc6047d8",
+   "rule_id": "CRD-002",
+   "severity": "high",
+   "file": "skillgatehouse/pyast.py",
+   "line": 57
+  },
+  {
+   "fingerprint": "aa57b76a24700ade63461e5f2708b586",
+   "rule_id": "DLX-010",
+   "severity": "medium",
+   "file": "skillgatehouse/quality.py",
+   "line": 93
+  },
+  {
+   "fingerprint": "5e461641d3eb805ab09e670f3425ea4f",
+   "rule_id": "DLX-010",
+   "severity": "medium",
+   "file": "skillgatehouse/quality.py",
+   "line": 94
+  },
+  {
+   "fingerprint": "4fa9b0dd548672e249172b32500b968a",
+   "rule_id": "DLX-010",
+   "severity": "medium",
+   "file": "skillgatehouse/quality.py",
+   "line": 95
+  },
+  {
+   "fingerprint": "79007bcf49f89a21fb827ef5fcd1b987",
+   "rule_id": "AGC-002",
+   "severity": "high",
+   "file": "skillgatehouse/rules.py",
+   "line": 552
+  },
+  {
+   "fingerprint": "23bd27ae2d032d77e05405ab5bc0650b",
+   "rule_id": "AGC-002",
+   "severity": "high",
+   "file": "skillgatehouse/rules.py",
+   "line": 553
+  },
+  {
+   "fingerprint": "caa42cbf34dbc547dd1801eff3f0df86",
+   "rule_id": "CRD-001",
+   "severity": "high",
+   "file": "skillgatehouse/rules.py",
+   "line": 79
+  },
+  {
+   "fingerprint": "ab68309ff90fe537112884822de39b36",
+   "rule_id": "CRD-001",
+   "severity": "high",
+   "file": "skillgatehouse/rules.py",
+   "line": 81
+  },
+  {
+   "fingerprint": "0fe73607be7b0340a2ccf865df5d5347",
+   "rule_id": "CRD-002",
+   "severity": "high",
+   "file": "skillgatehouse/rules.py",
+   "line": 327
+  },
+  {
+   "fingerprint": "6aa432be292f714ca49b88b01ea828cd",
+   "rule_id": "CRD-002",
+   "severity": "high",
+   "file": "skillgatehouse/rules.py",
+   "line": 328
+  },
+  {
+   "fingerprint": "626a567ad5b911bac471367bc860a2a2",
+   "rule_id": "CRD-002",
+   "severity": "high",
+   "file": "skillgatehouse/rules.py",
+   "line": 500
+  },
+  {
+   "fingerprint": "926f0379fcc9b3997a578e8b5f7d82dd",
+   "rule_id": "CRD-004",
+   "severity": "high",
+   "file": "skillgatehouse/rules.py",
+   "line": 322
+  },
+  {
+   "fingerprint": "df43660e4d15e290ae80b19af6bc1afb",
+   "rule_id": "CRD-005",
+   "severity": "high",
+   "file": "skillgatehouse/rules.py",
+   "line": 327
+  },
+  {
+   "fingerprint": "deb85ca0d87c32a9e81c1cd6092b4e3a",
+   "rule_id": "CRD-005",
+   "severity": "high",
+   "file": "skillgatehouse/rules.py",
+   "line": 328
+  },
+  {
+   "fingerprint": "45b95f29c515b93843f66f901a72086f",
+   "rule_id": "DLX-010",
+   "severity": "medium",
+   "file": "skillgatehouse/rules.py",
+   "line": 150
+  },
+  {
+   "fingerprint": "9d1d782db3b752cd131041ed7a01d8ea",
+   "rule_id": "DLX-010",
+   "severity": "medium",
+   "file": "skillgatehouse/rules.py",
+   "line": 151
+  },
+  {
+   "fingerprint": "23add5bc082f0c57a2c9243d0b6857ca",
+   "rule_id": "EXF-001",
+   "severity": "medium",
+   "file": "skillgatehouse/rules.py",
+   "line": 73
+  },
+  {
+   "fingerprint": "9a12ea90064f1fe138f4c7efceffe045",
+   "rule_id": "EXF-001",
+   "severity": "medium",
+   "file": "skillgatehouse/rules.py",
+   "line": 74
+  },
+  {
+   "fingerprint": "926fe172a7723b5f7e1517aa9655d6d7",
+   "rule_id": "EXF-008",
+   "severity": "low",
+   "file": "skillgatehouse/rules.py",
+   "line": 284
+  },
+  {
+   "fingerprint": "780be46e3389e6f00a02dbc9b8d953c6",
+   "rule_id": "EXF-010",
+   "severity": "critical",
+   "file": "skillgatehouse/rules.py",
+   "line": 79
+  },
+  {
+   "fingerprint": "5cef7ad303a74be175aa50df43cee7da",
+   "rule_id": "EXF-011",
+   "severity": "high",
+   "file": "skillgatehouse/rules.py",
+   "line": 261
+  },
+  {
+   "fingerprint": "0bc5dd1ab7c542888c0dcfdf2f3d3f21",
+   "rule_id": "MIN-001",
+   "severity": "high",
+   "file": "skillgatehouse/rules.py",
+   "line": 531
+  },
+  {
+   "fingerprint": "ad11ec81c42051c5c664f0bb69fe791f",
+   "rule_id": "MIN-002",
+   "severity": "medium",
+   "file": "skillgatehouse/rules.py",
+   "line": 529
+  },
+  {
+   "fingerprint": "1381a54214efdd89dca4bd4f645a349b",
+   "rule_id": "MIN-002",
+   "severity": "medium",
+   "file": "skillgatehouse/rules.py",
+   "line": 535
+  },
+  {
+   "fingerprint": "1b08de724d9a8ccebc6dfe8d1a7a8e9c",
+   "rule_id": "MIN-002",
+   "severity": "medium",
+   "file": "skillgatehouse/rules.py",
+   "line": 536
+  },
+  {
+   "fingerprint": "7db40c87117bb772b9623783e92353ff",
+   "rule_id": "OBF-004",
+   "severity": "medium",
+   "file": "skillgatehouse/rules.py",
+   "line": 577
+  },
+  {
+   "fingerprint": "ef48d323c33b22811be7bedd0a20b411",
+   "rule_id": "OBF-004",
+   "severity": "medium",
+   "file": "skillgatehouse/rules.py",
+   "line": 578
+  },
+  {
+   "fingerprint": "192b4bd188cf8743d78734cf0b3618e2",
+   "rule_id": "PER-001",
+   "severity": "high",
+   "file": "skillgatehouse/rules.py",
+   "line": 371
+  },
+  {
+   "fingerprint": "fe2cc980f6c147572e2174f795373139",
+   "rule_id": "PER-003",
+   "severity": "high",
+   "file": "skillgatehouse/rules.py",
+   "line": 378
+  },
+  {
+   "fingerprint": "f3d8d737e2b76ad3bb693b136ba0c64e",
+   "rule_id": "PER-004",
+   "severity": "high",
+   "file": "skillgatehouse/rules.py",
+   "line": 383
+  },
+  {
+   "fingerprint": "8d227114ae94eadcba124add1deb2cfd",
+   "rule_id": "PER-005",
+   "severity": "high",
+   "file": "skillgatehouse/rules.py",
+   "line": 388
+  },
+  {
+   "fingerprint": "b3f5e8caf897e690475855d664de52c3",
+   "rule_id": "PER-006",
+   "severity": "high",
+   "file": "skillgatehouse/rules.py",
+   "line": 392
+  },
+  {
+   "fingerprint": "3985e421e1a4229850ede06f994eb7c7",
+   "rule_id": "PER-007",
+   "severity": "high",
+   "file": "skillgatehouse/rules.py",
+   "line": 395
+  },
+  {
+   "fingerprint": "56326be742ed6f7db562c4ce3bac807f",
+   "rule_id": "PER-012",
+   "severity": "medium",
+   "file": "skillgatehouse/rules.py",
+   "line": 378
+  },
+  {
+   "fingerprint": "cfb80e836c05a74deb130afd7ce6533d",
+   "rule_id": "PER-012",
+   "severity": "medium",
+   "file": "skillgatehouse/rules.py",
+   "line": 387
+  },
+  {
+   "fingerprint": "94a92cbcbaaa2d2e6abb64f66a61d9d3",
+   "rule_id": "PER-012",
+   "severity": "medium",
+   "file": "skillgatehouse/rules.py",
+   "line": 426
+  },
+  {
+   "fingerprint": "60ddae7c68479c9fb12986b18579760f",
+   "rule_id": "PRV-003",
+   "severity": "high",
+   "file": "skillgatehouse/rules.py",
+   "line": 438
+  },
+  {
+   "fingerprint": "865723366b637d944062f86c9e20907e",
+   "rule_id": "PRV-007",
+   "severity": "high",
+   "file": "skillgatehouse/rules.py",
+   "line": 460
+  },
+  {
+   "fingerprint": "1021d93fbdc2bb54bc14628834c33bf1",
+   "rule_id": "AGC-002",
+   "severity": "medium",
+   "file": "skillgatehouse/scanner.py",
+   "line": 161
+  },
+  {
+   "fingerprint": "dc5351318d16e7698ce885cd812d4e8c",
+   "rule_id": "AGC-002",
+   "severity": "medium",
+   "file": "skillgatehouse/scanner.py",
+   "line": 1654
+  },
+  {
+   "fingerprint": "21e5e35df4d4cbc26f92e8925c8b6970",
+   "rule_id": "AGC-002",
+   "severity": "medium",
+   "file": "skillgatehouse/scanner.py",
+   "line": 1656
+  },
+  {
+   "fingerprint": "41d0c067313513a3aabfded1b2b3778c",
+   "rule_id": "AGC-002",
+   "severity": "medium",
+   "file": "skillgatehouse/scanner.py",
+   "line": 1664
+  },
+  {
+   "fingerprint": "6c86557e7220f75bd7dc91e6ff8aac20",
+   "rule_id": "CRD-001",
+   "severity": "high",
+   "file": "skillgatehouse/scanner.py",
+   "line": 51
+  },
+  {
+   "fingerprint": "b79bf945466f88b51f20b1e77b704c99",
+   "rule_id": "CRD-001",
+   "severity": "high",
+   "file": "skillgatehouse/scanner.py",
+   "line": 52
+  },
+  {
+   "fingerprint": "83fcc0790856ddd9419306b9ea1ae9db",
+   "rule_id": "CRD-004",
+   "severity": "high",
+   "file": "skillgatehouse/scanner.py",
+   "line": 53
+  },
+  {
+   "fingerprint": "5263ed52f37c37040806a029e44c9f54",
+   "rule_id": "INJ-004",
+   "severity": "medium",
+   "file": "skillgatehouse/scanner.py",
+   "line": 140
+  },
+  {
+   "fingerprint": "4a00adb6a7b4ae2f1be341fdd41a5376",
+   "rule_id": "INJ-004",
+   "severity": "low",
+   "file": "skillgatehouse/scanner.py",
+   "line": 141
+  },
+  {
+   "fingerprint": "8c61db940067bf8131b0f18df45a4560",
+   "rule_id": "INJ-004",
+   "severity": "medium",
+   "file": "skillgatehouse/scanner.py",
+   "line": 149
+  },
+  {
+   "fingerprint": "8b1fbd19c8706845bd270d96b69d27f1",
+   "rule_id": "MIN-002",
+   "severity": "medium",
+   "file": "skillgatehouse/scanner.py",
+   "line": 1638
+  },
+  {
+   "fingerprint": "76fbb72023f63e69768412859bdc9269",
+   "rule_id": "CRD-001",
+   "severity": "high",
+   "file": "skillgatehouse/stage2.py",
+   "line": 83
+  },
+  {
+   "fingerprint": "909152087a7bbb12182599e5c7f6edcb",
+   "rule_id": "UNI-006",
+   "severity": "high",
+   "file": "skillgatehouse/uni.py",
+   "line": 58
+  }
+ ]
+}

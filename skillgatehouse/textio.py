@@ -1,0 +1,266 @@
+"""Bytes to text, line lookup, snippet sanitising, secret masking."""
+
+from __future__ import annotations
+
+import bisect
+import codecs
+import re
+from typing import List, Optional, Tuple
+
+from .filetypes import looks_utf16
+
+_CODING_RE = re.compile(rb"^[ \t\f]*#.*?coding[:=][ \t]*([-\w.]+)", re.MULTILINE)
+_SAFE_COOKIES = {"utf-8", "utf8", "ascii", "us-ascii", "latin-1", "latin1", "iso-8859-1", "iso8859-1", "cp1252"}
+
+
+class Decoded:
+    __slots__ = ("text", "encoding", "lossy", "notes")
+
+    def __init__(self, text: str, encoding: str, lossy: bool = False, notes: Optional[List[str]] = None):
+        self.text = text
+        self.encoding = encoding
+        self.lossy = lossy
+        self.notes = notes or []
+
+
+def python_coding_cookie(data: bytes) -> Optional[str]:
+    """PEP 263 cookie on the first two lines, if any."""
+    first_two = b"\n".join(data.split(b"\n", 2)[:2])
+    m = _CODING_RE.search(first_two)
+    if not m:
+        return None
+    return m.group(1).decode("ascii", "replace").lower()
+
+
+def decode_bytes(data: bytes, kind: str = "text") -> Decoded:
+    notes: List[str] = []
+    if data.startswith(codecs.BOM_UTF8):
+        return Decoded(data[3:].decode("utf-8", "replace"), "utf-8-sig", False, notes)
+    if data.startswith(codecs.BOM_UTF32_LE) or data.startswith(codecs.BOM_UTF32_BE):
+        return Decoded(data.decode("utf-32", "replace"), "utf-32", False, ["UTF-32 encoded text"])
+    if data.startswith(codecs.BOM_UTF16_LE) or data.startswith(codecs.BOM_UTF16_BE):
+        return Decoded(data.decode("utf-16", "replace"), "utf-16", False, ["UTF-16 encoded text"])
+    if b"\x00" in data[:4096] and looks_utf16(data[:4096]):
+        even_zero = data[0:4096:2].count(0)
+        odd_zero = data[1:4096:2].count(0)
+        enc = "utf-16-le" if odd_zero > even_zero else "utf-16-be"
+        return Decoded(data.decode(enc, "replace"), enc, False, ["UTF-16 text without byte-order mark"])
+    if kind == "python":
+        cookie = python_coding_cookie(data)
+        if cookie and cookie.replace("_", "-") not in _SAFE_COOKIES:
+            try:
+                info = codecs.lookup(cookie)
+                if getattr(info, "_is_text_encoding", True):
+                    text = data.decode(info.name, "replace")
+                    notes.append("python source declares unusual encoding '%s'" % cookie)
+                    return Decoded(text, info.name, False, notes)
+            except (LookupError, ValueError, UnicodeError):
+                notes.append("python source declares unknown encoding '%s'" % cookie)
+    try:
+        return Decoded(data.decode("utf-8"), "utf-8", False, notes)
+    except UnicodeDecodeError:
+        notes.append("invalid UTF-8 bytes; analysed with replacement characters")
+        return Decoded(data.decode("utf-8", "replace"), "utf-8", True, notes)
+
+
+class LineIndex:
+    """Map string offsets to 1-based line numbers."""
+
+    __slots__ = ("_nl",)
+
+    def __init__(self, text: str):
+        self._nl = [m.start() for m in re.finditer("\n", text)]
+
+    def line_of(self, offset: int) -> int:
+        return bisect.bisect_right(self._nl, offset - 1) + 1 if offset > 0 else 1
+
+    def line_span(self, text: str, line: int) -> Tuple[int, int]:
+        start = 0 if line <= 1 else self._nl[line - 2] + 1 if line - 2 < len(self._nl) else len(text)
+        end = self._nl[line - 1] if line - 1 < len(self._nl) else len(text)
+        return start, end
+
+
+# ---------------------------------------------------------------- sanitising
+
+_INVISIBLE_RE = re.compile(
+    "[\xad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u2028-\u202e"
+    "\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb"
+    "\U000e0000-\U000e007f\U000e0100-\U000e01ef\U0001d173-\U0001d17a]"
+)
+_CONTROL_RE = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
+SECRET_PATTERNS = [
+    re.compile(r"\b(?:AKIA|ASIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA)[A-Z0-9]{16}\b"),
+    re.compile(r"\bsk-ant-[A-Za-z0-9_\-]{20,}"),
+    re.compile(r"\bsk-(?:proj-|live-|svcacct-)?[A-Za-z0-9_\-]{20,}"),
+    re.compile(r"\bgh[pousr]_[A-Za-z0-9]{30,}\b"),
+    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{40,}\b"),
+    re.compile(r"\bglpat-[A-Za-z0-9_\-]{20,}\b"),
+    re.compile(r"\bxox[abposr]-[A-Za-z0-9-]{10,}"),
+    re.compile(r"\b[sr]k_(?:live|test)_[A-Za-z0-9]{20,}\b"),
+    re.compile(r"\bAIza[A-Za-z0-9_\-]{35}\b"),
+    re.compile(r"\bhf_[A-Za-z0-9]{30,}\b"),
+    re.compile(r"\bnpm_[A-Za-z0-9]{36}\b"),
+    re.compile(r"\bpypi-[A-Za-z0-9_\-]{50,}"),
+    re.compile(r"\beyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}"),
+    re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----"),
+    re.compile(r"\b\d{8,10}:AA[A-Za-z0-9_\-]{33}\b"),  # telegram bot token
+    re.compile(r"(?i)(?:password|passwd|secret|token|api[_-]?key)\s*[:=]\s*['\"]([^'\"\s]{8,})['\"]"),
+    # Authorization headers and bearer tokens
+    re.compile(r"(?i)\b(?:bearer|basic|token)\s+(?!\$\{|\$[A-Z_]|<|\{\{)([A-Za-z0-9._~+/=:-]{8,})"),
+    # key/value pairs whose key names a secret: JSON, YAML, env files, TOML ("API_KEY": "...", token = ..., PASSWORD=...)
+    re.compile(r"(?i)[\"']?[\w.-]{0,40}(?:passw(?:or)?d|passwd|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|"
+               r"credential|auth(?:orization)?|session|cookie|bearer|signature|client[_-]?secret|\bpat\b|_key\b|\bkey\b)[\w.-]{0,40}[\"']?"
+               r"\s{0,3}[:=]\s{0,3}[\"']?(?!\$\{|\$[A-Z_]|<|\{\{|\u2026|(?:bearer|basic|token)\s)([^\s\"',;}{)\]]{6,})"),
+    # helper commands that print credentials: the whole command is hidden
+    re.compile(r"(?i)[\"']?(?:apiKeyHelper|awsCredentialExport|awsAuthRefresh|otelHeadersHelper)[\"']?\s{0,3}[:=]\s{0,3}[\"']([^\"']{3,})"),
+    # API key headers (X-Api-Key: ..., x-goog-api-key: ...)
+    re.compile(r"(?i)\bx-[\w-]{0,30}(?:key|token|secret|auth)[\w-]{0,20}\s{0,3}[:=]\s{0,3}[\"']?(?!\$\{|\$[A-Z_]|<)([^\s\"',;]{6,})"),
+    # secrets in URL query strings and user info (?token=..., &key=..., https://user:pass@host)
+    re.compile(r"(?i)[?&;](?:key|api[_-]?key|apikey|token|access[_-]?token|auth|secret|sig|signature|password|pass|pwd|code|session)=([^&\s\"'#<>]{4,})"),
+    re.compile(r"(?i)\b[a-z][a-z0-9+.-]{1,15}://[^/\s:@\"']{1,64}:([^@\s/\"']{3,})@"),
+    # command-line flags carrying secrets (--api-key X, --token=X, -p secret is too ambiguous)
+    re.compile(r"(?i)(?<![\w.-])--?(?:api[_-]?key|apikey|token|secret|password|passwd|auth[_-]?token|access[_-]?key)(?:[= ]|[\"'],\s*[\"'])\s{0,2}[\"']?(?!\$\{|\$[A-Z_]|<)([^\s\"',]{6,})"),
+]
+
+
+def mask_secrets(s: str) -> str:
+    def _mask(m: "re.Match") -> str:
+        val = m.group(0)
+        if m.re.groups and m.group(1):
+            inner = m.group(1)
+            a, b = m.start(1) - m.start(0), m.end(1) - m.start(0)
+            shown = (inner[:2] + "\u2026[masked]\u2026" + inner[-2:]) if len(inner) >= 10 else "\u2026[masked]"
+            return val[:a] + shown + val[b:]
+        if len(val) <= 10:
+            return val[:2] + "\u2026[masked]"
+        return val[:6] + "\u2026[masked]\u2026" + val[-2:]
+
+    for pat in SECRET_PATTERNS:
+        s = pat.sub(_mask, s)
+    return s
+
+
+def terminal_safe(s: str) -> str:
+    """Escape control and invisible characters in a line of output (keeps the full length, masks secrets)."""
+    s = _INVISIBLE_RE.sub(lambda m: "<U+%04X>" % ord(m.group(0)), str(s))
+    s = _CONTROL_RE.sub(lambda m: "\\x%02x" % ord(m.group(0)), s.replace("\t", " ").replace("\r", ""))
+    return mask_secrets(s)
+
+
+def sanitize(s: str, limit: int = 200) -> str:
+    """Make target-controlled text safe to print: no control chars, visible invisibles, masked secrets."""
+    if s is None:
+        return s
+    s = s.replace("\t", " ").replace("\r", "")
+    if len(s) > limit * 4:
+        s = s[: limit * 4]
+    s = _INVISIBLE_RE.sub(lambda m: "<U+%04X>" % ord(m.group(0)), s)
+    s = _CONTROL_RE.sub(lambda m: "\\x%02x" % ord(m.group(0)), s)
+    s = mask_secrets(s)
+    s = s.strip()
+    if len(s) > limit:
+        s = s[: limit - 1] + "\u2026"
+    return s
+
+
+def line_snippet(text: str, index: LineIndex, offset: int, limit: int = 200) -> str:
+    line = index.line_of(offset)
+    start, end = index.line_span(text, line)
+    raw = text[start:end]
+    if len(raw) > limit:
+        rel = offset - start
+        lo = max(0, rel - limit // 3)
+        raw = ("\u2026" if lo > 0 else "") + raw[lo: lo + limit]
+    return sanitize(raw, limit + 2)
+
+
+# ---------------------------------------------------------------- comments
+
+HASH_COMMENT_KINDS = {"python", "shell", "ruby", "perl", "powershell", "yaml", "toml", "script"}
+SLASH_COMMENT_KINDS = {"js", "php"}
+_TRIPLE = ("'" * 3, '"' * 3)
+
+
+def _blank(out: List[str], start: int, end: int):
+    for k in range(start, end):
+        if out[k] != "\n":
+            out[k] = " "
+
+
+def strip_comments(text: str, kind: str) -> str:
+    """Blank out comments (keeping line numbers and offsets) so code rules do not fire on explanations.
+
+    Best effort: string state resets at each newline for single-line quotes, so an odd
+    quote can only affect the rest of its own line.
+    """
+    if kind not in HASH_COMMENT_KINDS and kind not in SLASH_COMMENT_KINDS:
+        return text
+    out = list(text)
+    n = len(text)
+    i = 0
+    quote = None
+    hash_kind = kind in HASH_COMMENT_KINDS
+    while i < n:
+        c = text[i]
+        if quote:
+            if quote in _TRIPLE:
+                if text.startswith(quote, i):
+                    quote = None
+                    i += 3
+                    continue
+                i += 2 if c == "\\" else 1
+                continue
+            if c == "\\":
+                i += 2
+                continue
+            if c == quote or (c == "\n" and quote != "`"):
+                quote = None
+            i += 1
+            continue
+        if c == "\n":
+            i += 1
+            continue
+        if kind == "python" and text.startswith(_TRIPLE, i):
+            quote = text[i:i + 3]
+            i += 3
+            continue
+        if c in ("'", '"') or (c == "`" and kind in ("js", "shell")):
+            if kind == "shell" and c == "'" and i > 0 and text[i - 1].isalnum():
+                i += 1
+                continue
+            quote = c
+            i += 1
+            continue
+        if hash_kind and c == "#":
+            if kind == "shell" and i > 0 and not text[i - 1].isspace() and text[i - 1] not in ";|&(":
+                i += 1
+                continue
+            if kind == "powershell" and i > 0 and text[i - 1] == "<":
+                j = text.find("#>", i)
+                j = n if j == -1 else j + 2
+                _blank(out, i - 1, j)
+                i = j
+                continue
+            j = text.find("\n", i)
+            j = n if j == -1 else j
+            _blank(out, i, j)
+            i = j
+            continue
+        if not hash_kind and c == "/" and i + 1 < n and text[i + 1] == "/":
+            if i > 0 and text[i - 1] == ":":
+                i += 2
+                continue
+            j = text.find("\n", i)
+            j = n if j == -1 else j
+            _blank(out, i, j)
+            i = j
+            continue
+        if not hash_kind and c == "/" and i + 1 < n and text[i + 1] == "*":
+            j = text.find("*/", i + 2)
+            j = n if j == -1 else j + 2
+            _blank(out, i, j)
+            i = j
+            continue
+        i += 1
+    return "".join(out)
