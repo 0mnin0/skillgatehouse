@@ -6,7 +6,7 @@ import json
 import os
 import unittest
 
-from _util import ROOT, ScanCase, run_cli, skill_md, write_tree
+from _util import ROOT, ScanCase, home_env, run_cli, skill_md, write_tree
 
 MARKER = "SGH_TEST_MARKER_FILE"
 
@@ -83,7 +83,7 @@ class NeverReadsCredentials(ScanCase):
         home = os.path.join(self.tmp, "home")
         os.makedirs(os.path.join(home, ".ssh"))
         for p in ("~", "~/.ssh", "/"):
-            code, out, err = run_cli("scan", p, env={"HOME": home})
+            code, out, err = run_cli("scan", p, env=home_env(home))
             self.assertEqual(code, 2, p)
             self.assertIn("Refusing", err)
 

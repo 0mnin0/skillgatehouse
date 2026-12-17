@@ -5,7 +5,7 @@ import subprocess
 import sys
 import unittest
 
-from _util import ROOT, ScanCase, skill_md
+from _util import ROOT, ScanCase, home_env, skill_md
 
 
 class McpServer(ScanCase):
@@ -48,7 +48,7 @@ class McpServer(ScanCase):
         home = os.path.join(self.tmp, "home")
         os.makedirs(home)
         r = self.rpc([self.init(), {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
-                                    "params": {"name": "scan_path", "arguments": {"path": "~"}}}], env={"HOME": home})
+                                    "params": {"name": "scan_path", "arguments": {"path": "~"}}}], env=home_env(home))
         self.assertTrue(r[2]["result"].get("isError"))
 
     def test_bad_input(self):

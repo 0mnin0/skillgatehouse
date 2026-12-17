@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from _util import run_cli, scan_path, skill_md, write_tree
+from _util import home_env, run_cli, scan_path, skill_md, write_tree
 from skillgatehouse import install as _install_module  # noqa: F401  (imported before any mock.patch, see ForkDetection)
 from skillgatehouse.github import git_blob_sha1
 
@@ -31,7 +31,7 @@ class InstallCase(unittest.TestCase):
         self.home = os.path.join(self.tmp, "home")
         self.dest = os.path.join(self.tmp, "dest")
         os.makedirs(self.home)
-        self.env = {"HOME": self.home}
+        self.env = home_env(self.home)
 
     def src(self, name, files):
         root = os.path.join(self.tmp, "src", name)

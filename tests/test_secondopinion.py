@@ -6,7 +6,7 @@ and transformers are installed, the end-to-end test runs as well.
 import os
 import unittest
 
-from _util import ScanCase, skill_md
+from _util import ScanCase, make_symlink, skill_md
 from skillgatehouse import secondopinion
 from skillgatehouse.model import Severity as S, Verdict
 from skillgatehouse.scanner import ScanOptions
@@ -23,7 +23,7 @@ class SecondOpinionGuards(ScanCase):
                 fh.write(b"not the real file")
         if link:
             os.remove(os.path.join(d, link))
-            os.symlink(os.path.join(self.tmp, "elsewhere"), os.path.join(d, link))
+            make_symlink(self, os.path.join(self.tmp, "elsewhere"), os.path.join(d, link))
         return d
 
     def test_off_by_default(self):

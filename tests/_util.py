@@ -83,6 +83,22 @@ class ScanCase(unittest.TestCase):
             self.fail("unexpected findings above %s: %s" % (sev.label, sorted("%s:%s@%s:%s %s" % (f.rule_id, f.severity.label, f.file, f.line, f.title) for f in bad)))
 
 
+def make_symlink(case, src, dst):
+    """os.symlink, or skip the test where the user may not create links: Windows without Developer Mode or admin
+    rights refuses with WinError 1314. Every other error still fails the test."""
+    try:
+        os.symlink(src, dst, target_is_directory=os.path.isdir(src))
+    except OSError as e:
+        if getattr(e, "winerror", None) == 1314:
+            case.skipTest("creating symbolic links needs Developer Mode or admin rights on Windows (WinError 1314)")
+        raise
+
+
+def home_env(home):
+    """Environment that moves the home folder for a CLI run. Windows takes it from USERPROFILE, not HOME."""
+    return {"HOME": home, "USERPROFILE": home}
+
+
 def run_cli(*argv, env=None):
     """Run the CLI in-process; returns (exit_code, stdout, stderr)."""
     from skillgatehouse import cli

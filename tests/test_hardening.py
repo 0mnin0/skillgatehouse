@@ -17,7 +17,7 @@ import unittest
 import zipfile
 import zlib
 
-from _util import ScanCase, run_cli, skill_md, write_tree
+from _util import ScanCase, home_env, make_symlink, run_cli, skill_md, write_tree
 from skillgatehouse.model import Severity as S, Verdict
 from skillgatehouse.textio import mask_secrets, terminal_safe
 
@@ -227,7 +227,7 @@ class GitMetadata(ScanCase):
             fh.write("#!/bin/sh\n" + PAYLOAD.decode())
         root = os.path.join(self.tmp, "target")
         write_tree(root, {"SKILL.md": skill_md(), ".git/HEAD": "ref: refs/heads/main\n"})
-        os.symlink(outside, os.path.join(root, ".git", "hooks"))
+        make_symlink(self, outside, os.path.join(root, ".git", "hooks"))
         from skillgatehouse.scanner import ScanOptions, scan_path
         res = scan_path(root, ScanOptions())
         self.assertRule(res, "LNK-001", S.HIGH)
@@ -389,7 +389,7 @@ class InstallCoverage(unittest.TestCase):
     def test_unchecked_parts_block_install(self):
         src = os.path.join(self.tmp, "src", "tidy")
         write_tree(src, {"SKILL.md": skill_md(name="tidy"), "notes/a.md": "Notes.\n", "notes/b.md": "More notes.\n"})
-        env = {"HOME": self.home}
+        env = home_env(self.home)
         code, out, _ = run_cli("install", src, "--mode", "original", "--yes", "--max-files", "1", "--dest", self.dest, env=env)
         self.assertNotEqual(code, 0)
         self.assertIn("could not be checked", out)
