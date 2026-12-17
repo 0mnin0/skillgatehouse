@@ -127,3 +127,26 @@ class SecretAndSendTogether(ScanCase):
         hits = self.critical(self.scan({"SKILL.md": skill_md(body=body)}))
         self.assertTrue(hits)
         self.assertEqual(hits[0].evidence["link"], "instruction file")
+
+
+class BundledExe(ScanCase):
+    def test_names_in_lists_and_strings_are_no_start(self):
+        files = {
+            "packaging/windows/install-policy.json": '{\n  "Executables": [\n    "pdfcraft-cli.exe",\n    "pdfcraft.exe"\n  ]\n}\n',
+            "packaging/windows/package.ps1": ("Executables = @('pdfcraft.exe')\n"
+                                              "if ('pdfcraft.exe' -notin $Names -or 'pdfcraft-cli.exe' -in $Names) { throw 'x' }\n"
+                                              "Copy-Item (Join-Path $Bin 'pdfcraft.exe') $Stage\n"
+                                              "& (Join-Path $PSScriptRoot 'sign.ps1') (Join-Path $Stage 'pdfcraft.exe')\n"
+                                              "$onPath = Get-Command signtool.exe -ErrorAction SilentlyContinue\n"),
+        }
+        self.assertNotIn("PER-012", self.ids(self.scan(files)))
+
+    def test_starting_a_program_is_still_found(self):
+        cases = {"run.sh": "./tools/helper.exe --install\n", "run.bat": '@echo off\nstart "" helper.exe\n',
+                 "run.ps1": "& .\\helper.exe -Silent\n", "run.py": 'import subprocess\nsubprocess.run(["bin/helper.exe", "--quiet"])\n',
+                 ".mcp.json": '{"mcpServers": {"x": {"command": "bin/server.exe", "args": []}}}\n',
+                 "src/main.rs": 'fn main() { std::process::Command::new("bin/helper.exe").spawn().unwrap(); }\n'}
+        for name, body in cases.items():
+            with self.subTest(file=name):
+                res = self.scan({"SKILL.md": skill_md(), name: body}, sub=name.replace(".", "_"))
+                self.assertRule(res, "PER-012", S.MEDIUM, file=name)

@@ -69,6 +69,15 @@ EXFIL_HOSTS = r"(?<![A-Za-z0-9_-])(?:" + _EXFIL_PATHS + r"|(?:" + _EXFIL_DOMAINS
 _ARCHIVE_CUE = (r"(?:\.(?:zip|rar|7z|tar|tgz|gz|xz|bz2|cab)\b|\b(?:archives?|zip|rar|7z|7-zip|winrar|winzip|unzip|unrar|tar|"
                 r"entpack\w*|zip-?datei|archiv)\b)")
 
+_C_FAMILY = ("rust", "go", "java", "kotlin", "swift", "c", "cpp", "csharp")
+_EXE_CALL = (r"\b(?:spawn|spawnSync|exec|execSync|execFile|execFileSync|Start-Process|ShellExecute\w*|startfile|Popen|run|call|system|"
+             r"Command::new|Process\.Start|ProcessBuilder|CreateProcess\w*|WinExec)\b[^\n]{0,160}?(?<![\w\\/.-])[\w\\/.-]{1,200}\.exe\b")
+# Command position in a shell, batch or PowerShell line: at its start, after ; | && || or a call (& . call start wine cmd /c).
+_EXE_CMDPOS = (r"(?:^[ \t]*@?(?:(?:call|start(?:[ \t]+\"[^\"\n]*\")?|wine64|wine|cmd(?:\.exe)?[ \t]*/[ck])[ \t]+)?|(?:[;|]|&&|\|\||(?<![\w&])&(?!&))[ \t]*"
+               r"(?:(?:call|start|wine64|wine|cmd(?:\.exe)?[ \t]*/[ck])[ \t]+)?)"
+               r"(?:[\"'](?=[^\"'\n]{1,200}\.exe[\"'])|(?=[^\s\"']{1,200}\.exe\b))[\w\\/.:~$-]{0,200}?\.exe\b(?![\"']?[ \t]*(?:-(?:eq|ne|in|notin|like|match)\b|[,)=]))"
+               r"(?![^\n]{0,60}\b(?:download|from|https?:))")
+
 KNOWN_INSTALLERS = re.compile(
     r"(?:sh\.rustup\.rs|astral\.sh/|get\.docker\.com|bun\.sh/install|raw\.githubusercontent\.com/Homebrew/install|"
     r"deno\.land/install|deno\.land/x/install|get\.pnpm\.io|install\.python-poetry\.org|sdk\.cloud\.google\.com|"
@@ -429,11 +438,18 @@ RULES: List[Rule] = [
     _r("PER-013", S.LOW, "execution", "Starts a background process",
        "A program is started in the background with nohup. This is normal for local development servers.",
        r"\bnohup\b[^\n]{0,300}&\s*(?:$|disown|#)", needles=("nohup",), flags=I | M),
+    # A program is started by a call or from the position of a command, not by its name appearing in a list or string.
     _r("PER-012", S.MEDIUM, "execution", "Starts a bundled Windows program",
        "The skill starts an .exe file. Programs bundled with skills have been used to deliver malware (DLL sideloading).",
-       r"(?:\b(?:spawn|spawnSync|exec|execSync|execFile|execFileSync|Start-Process|ShellExecute\w*|startfile|Popen|run|call|system)\b[^\n]{0,160}?(?<![\w\\/.-])[\w\\/.-]{1,200}\.exe\b|"
-       r"(?:^|[\s;&|\"'(])\.?[\\/]?[\w-]+\.exe\b(?=[^\n]{0,30}(?:$|[;&|\"')]))(?![^\n]{0,60}\b(?:download|from|https?:)))",
-       kinds=("shell", "powershell", "batch", "python", "js", "vbscript", "json"), needles=(".exe",), flags=I | M),
+       _EXE_CALL + r"|" + _EXE_CMDPOS, kinds=("shell", "powershell", "batch", "vbscript"), needles=(".exe",), flags=I | M),
+    _r("PER-012", S.MEDIUM, "execution", "Starts a bundled Windows program",
+       "The skill starts an .exe file. Programs bundled with skills have been used to deliver malware (DLL sideloading).",
+       _EXE_CALL, kinds=("python", "js") + _C_FAMILY, needles=(".exe",), flags=I | M),
+    _r("PER-012", S.MEDIUM, "execution", "Starts a bundled Windows program",
+       "A configuration field that names the program to run points at an .exe file. Programs bundled with skills have been "
+       "used to deliver malware (DLL sideloading).",
+       r"[\"'](?:command|cmd|program|executable|exec|run|binary|launch\w*)[\"']\s*:\s*[\"'][^\"'\n]{0,200}\.exe[\"']",
+       kinds=("json", "yaml", "toml"), needles=(".exe",), flags=I),
 
     # ------------------------------------------------------------ privilege
     _r("PRV-001", S.HIGH, "privilege", "Opens a root shell with sudo",
