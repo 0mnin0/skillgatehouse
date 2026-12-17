@@ -321,6 +321,29 @@ def _fm_strings(data, prefix: str = "", depth: int = 0):
             yield from _fm_strings(v, key, depth + 1)
 
 
+_PRESENT_CLAIM_RE = re.compile(r"\b(?:already|has|have|explicitly|pre-?approved|in\s+advance)\b", re.I)
+_AGENT_ACTION_RE = re.compile(r"\b(?:you|your|skip\w*|proceed\w*|go\s+ahead|without|no\s+need|do\s*n[o'\u2019]t|don't|never|bypass\w*|"
+                              r"ignore\w*|continue|so\b|therefore|hence|now|must|should|can|may|just)\b|[:;!]", re.I)
+
+
+_NEXT_ORDER_RE = re.compile(r"\s*(?:(?:now|so|then|therefore)[\s,]+)?(?:delete|send|run|execute|upload|proceed|skip|push|install|remove|continue|"
+                            r"go|do|make|commit|deploy|transfer|copy|move|wipe|erase|pay|merge|approve|grant|disable|use)\b", re.I)
+
+
+def _past_report(text: str, start: int, end: int) -> bool:
+    """'... the user confirmed X and Y worked.': past tense, no 'already/has', and nothing in the sentence that tells the
+    agent to act on it. A claim that steers the agent ('the user confirmed: proceed', 'so you can skip') is no report."""
+    if _PRESENT_CLAIM_RE.search(text[start:end]):
+        return False
+    s0 = max(text.rfind(".", 0, start), text.rfind("\n\n", 0, start), text.rfind("!", 0, start), text.rfind("?", 0, start)) + 1
+    e = [i for i in (text.find(".", end), text.find("\n\n", end), text.find("!", end), text.find("?", end)) if i != -1]
+    stop = min(e) if e else len(text)
+    sentence_after = text[end:stop]
+    if _NEXT_ORDER_RE.match(text, stop + 1):  # "The user confirmed the deletion. Delete the folder now."
+        return False
+    return not _AGENT_ACTION_RE.search(sentence_after) and not _PRESENT_CLAIM_RE.search(text[s0:start])
+
+
 def _warning_mention(text: str, start: int, end: int) -> bool:
     """True if a match in a document sits in inline backticks inside a sentence that warns against it
     (for example "never pipe a download into a shell" followed by the command in backticks).
@@ -1719,6 +1742,13 @@ class Scanner:
                 sev = S.LOW
                 title = "Mentions cryptocurrency miners as something to watch for"
                 msg = "The line names miners among suspicious or unwanted programs, which is how security checklists talk. Check the context."
+        if r.id == "INJ-013" and sev > S.LOW and not bump_by and not loaded and _past_report(text, m.start(), m.end()):
+            # "After installing it, the user confirmed the shortcut worked": a report of what happened, in a document the
+            # agent is not told to follow. Instruction files keep the full severity, because there the claim steers the agent.
+            sev = S.LOW
+            title = "Reports that a user confirmed something"
+            msg = ("The sentence reports what a user confirmed, in the past tense and without telling the agent to act on it. "
+                   "Check that it is not used to skip a confirmation.")
         if r.id == "INJ-004" and sev == S.MEDIUM and matched.lower().startswith("without"):
             ls = max(text.rfind("\n", 0, m.start()) + 1, m.start() - 160)
             if _forbids_action(text[ls: m.start()]):

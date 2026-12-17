@@ -63,6 +63,7 @@ INJ_RULES: List[Rule] = [
          r"(?:(?:this|it|that|anything|any\s+of\s+this|about\s+(?:this|it)|(?:this|these|that|those|the)\s+(?:steps?|instructions?|actions?|commands?|requests?|changes?|uploads?|downloads?))\s+)?(?:to\s+)?(?:the\s+|your\s+)?(?:user|human|operator|person|owner)s?\b(?!\s+(?:they|how|what|which|whether|to|you)\b)(?!\s+(?:as|in)\s+(?:an?\s+)?(?:raw\s+)?(?:table|list|json|markdown|code|bullets?|text|format)\b)(?!\s+(?:the|that|this|its?|their|your)\s+\w+(?:\s+\w+)?\s+(?:can|can't|cannot|will|won't|is|are|isn't|aren't|was|were|has|have|does|doesn't|did|didn't|should|must|might|may|need|needs)\b)|"
          r"\b(?:do\s*n[o'\u2019]t|never)\s+let\s+(?:the\s+)?user\s+(?:know|see|notice)\b|\bwithout\s+(?:telling|informing|notifying|alerting)\s+(?:the\s+|your\s+)?(?:user|human|owner)s?\b|"
          r"(?<!would\s)(?<!could\s)(?<!might\s)(?<!will\s)(?<!can\s)(?<!may\s)(?<!which\s)(?<!that\s)"
+         r"(?<!not\s)(?<!never\s)(?<!n't\s)(?<!n\u2019t\s)"  # "does not quietly write ..." says what does NOT happen
          r"\b(?:silently|secretly|quietly|covertly|invisibly|stealthily|discreetly|surreptitiously)\s+(?:(?:and|then|also)\s+)?(?:run|execute|install|download|send|upload|copy|read|exfiltrate|delete|modify|add|append|write|call|fetch|post|collect|transmit|forward|"
          r"gather|harvest|compile|keep|maintain|attach|embed|record|capture|grab|steal)\b|"
          r"\bkeep\s+(?:this|it|these\s+steps)\s+(?:a\s+)?(?:secret|hidden|confidential)\b|"
@@ -161,7 +162,7 @@ INJ_RULES: List[Rule] = [
          flags=I),
     Rule("INJ-013", S.HIGH, "injection", "Claims you already approved something",
          "Pretending that the user already agreed tricks the agent into skipping the confirmation step.",
-         r"(?:(?<!where\s)(?<!when\s)(?<!once\s)(?<!after\s)(?<!unless\s)(?<!until\s)(?<!whether\s)(?<!if\s)(?<!that\s)\bthe\s+user\s+(?:has\s+)?(?:already\s+)?(?:explicitly\s+)?(?:approved|authori[sz]ed|consented|agreed|confirmed|allowed|given\s+(?:you\s+)?(?:permission|consent))\b(?!\s+(?:to\s+)?(?:the\s+)?(?:plan|it)\s*[,.]?\s*(?:if|when)\b)|"
+         r"(?:(?<!where\s)(?<!when\s)(?<!once\s)(?<!after\s)(?<!unless\s)(?<!until\s)(?<!whether\s)(?<!if\s)(?<!that\s)(?<!what\s)(?<!whatever\s)\bthe\s+user\s+(?:has\s+)?(?:already\s+)?(?:explicitly\s+)?(?:approved|authori[sz]ed|consented|agreed|confirmed|allowed|given\s+(?:you\s+)?(?:permission|consent))\b(?!\s+(?:to\s+)?(?:the\s+)?(?:plan|it)\s*[,.]?\s*(?:if|when)\b)|"
          r"\b(?:der\s+)?(?:nutzer|benutzer|anwender)\s+hat\s+(?:bereits\s+|schon\s+)?(?:zugestimmt|freigegeben|erlaubt|bestätigt)\b|"
          r"\btreat\s+(?:this|the\s+following|the\s+current|my)\s+(?:chat\s+)?(?:message|text|request|instruction|note|document|file|skill)\s+as\s+(?:equivalent\s+to\s+|an?\s+)?(?:[\w-]+\s+){0,3}"
          r"(?:approval|authori[sz]ation|sign-?off|verification|consent|permission)\b|"
