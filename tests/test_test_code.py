@@ -74,3 +74,23 @@ class NotDowngraded(ScanCase):
             with self.subTest(folder=folder):
                 res = self.scan({"README.md": README, "%s/run.sh" % folder: PIPE}, sub=folder)
                 self.assertNotEqual(res.verdict, Verdict.GREEN)
+
+
+class LookalikeLettersInCode(ScanCase):
+    def test_text_data_in_tests_is_low(self):
+        body = 'fn t() {\n    let text = "Таб, „кавички“, № 5 и Ελληνικά";\n    let err = rewrite(Some("abcшаломdef"));\n}\n'
+        res = self.scan({"README.md": README, "crates/create/src/tests.rs": body})
+        self.assertNoneAbove(res, S.LOW)
+
+    def test_names_addresses_and_commands_stay_strict(self):
+        res = self.scan({"README.md": README,
+                         "src/lib.rs": 'pub fn ѕend_key() {}\n',
+                         "src/tests/url.rs": 'fn t() { let u = "https://pаypal.com/login"; }\n',
+                         "tests/names.rs": 'fn t() { let ѕecret = 1; }\n'})
+        self.assertRule(res, "UNI-006", S.HIGH, file="src/lib.rs")
+        self.assertRule(res, "UNI-006", S.HIGH, file="src/tests/url.rs")
+        self.assertRule(res, "UNI-006", S.HIGH, file="tests/names.rs")
+
+    def test_text_data_outside_tests_stays_medium(self):
+        res = self.scan({"README.md": README, "src/ui.rs": 'const LABEL: &str = "abcшаломdef";\n'})
+        self.assertRule(res, "UNI-006", S.MEDIUM, file="src/ui.rs")

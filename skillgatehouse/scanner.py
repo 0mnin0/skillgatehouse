@@ -1395,9 +1395,21 @@ class Scanner:
             self._add(ctx, "BIN-002", S.MEDIUM, "evasion", "File content does not match its name", "The %s." % mism)
         idx = LineIndex(text)
         # Unicode tricks
-        for u in scan_unicode(text, kind):
+        uni = scan_unicode(text, kind)
+        where = _code_location(text, kind) if kind in C_FAMILY_KINDS and any(u.rule_id == "UNI-006" for u in uni) else None
+        for u in uni:
             ev = {"decoded": sanitize(u.decoded, 300)} if u.decoded else None
-            self._add(ctx, u.rule_id, u.severity, "unicode", u.title, u.message, line=idx.line_of(u.offset),
+            sev, msg = u.severity, u.message
+            if where is not None and u.rule_id == "UNI-006":
+                loc, urlish = where(u.offset)
+                ev = dict(ev or {}, location=loc, address_or_command=urlish)
+                if loc == "code" and sev < S.HIGH:  # a look-alike letter in a name the program uses
+                    sev = S.HIGH
+                    msg += " It is in a name in the program code, not in text the program shows."
+                elif loc == "string" and urlish and sev < S.HIGH:  # an address or command the program uses
+                    sev = S.HIGH
+                    msg += " It is in an address or command in the program code."
+            self._add(ctx, u.rule_id, sev, "unicode", u.title, msg, line=idx.line_of(u.offset),
                       snippet=line_snippet(text, idx, u.offset), evidence=ev)
             if u.decoded and len(u.decoded) >= 6:
                 self._scan_text(ctx, u.decoded, "text", idx.line_of(u.offset), bump_by=1, origin="hidden Unicode text", depth=1)
@@ -2184,8 +2196,19 @@ class Scanner:
         refs = "\n".join(getattr(self, "_ref_texts", []))
         refs_low = refs.lower()
         for f in res.findings:
+            if (f.rule_id == "UNI-006" and f.severity == S.MEDIUM and f.file and (f.evidence or {}).get("location") == "string"
+                    and not f.evidence.get("address_or_command")):
+                # Mixed alphabets in string data of a test (PDF text, font coverage) are test input, not a disguise.
+                reason = self._test_code_reason(f.file.split("!/", 1)[0], f.line)
+                if reason and self._unit_for(f.file.split("!/", 1)[0]).kind not in ("skill", "plugin"):
+                    f.severity = S.LOW
+                    f.message += " Downgraded from MEDIUM: string data in test code (%s)." % reason
+                    f.evidence = dict(f.evidence, downgraded="string data in test code: %s" % reason, original_severity="medium")
+                continue
             if not f.file or f.severity <= S.MEDIUM or f.rule_id.startswith(_NO_TEST_DOWNGRADE) or f.evidence.get("downgraded"):
                 continue
+            if f.rule_id == "UNI-006" and ((f.evidence or {}).get("location") == "code" or f.evidence.get("address_or_command")):
+                continue  # names, addresses and commands stay strict, also in tests
             top = f.file.split("!/", 1)[0]
             reason = self._test_code_reason(top, f.line)
             if reason is None or self._unit_for(top).kind in ("skill", "plugin"):
@@ -2245,6 +2268,27 @@ def _test_path_reason(rel: str) -> Optional[str]:
     if _TEST_FILE_RE.fullmatch(parts[-1]):
         return "a test file by its name"
     return None
+
+
+_URLISH_RE = re.compile(r"(?:[a-z][a-z0-9+.-]*://|www\.|@)|[^\s\"'`]\.(?:[a-z]{2,24})\b|^\s*(?:sudo\s|curl\s|wget\s|bash\s|sh\s|cmd\s|powershell)", re.I)
+
+
+def _code_location(text: str, kind: str):
+    """A function: offset -> ('code' | 'string' | 'comment', whether the word sits in an address or a command)."""
+    import bisect
+    comments, strings = c_family_spans(text, kind)
+    marks = sorted([(a, b, "comment") for a, b in comments] + [(a, b, "string") for a, b in strings])
+    starts = [m[0] for m in marks]
+
+    def where(off: int):
+        i = bisect.bisect_right(starts, off) - 1
+        if i >= 0 and marks[i][0] <= off < marks[i][1]:
+            a, b, what = marks[i]
+            ws = max(text.rfind(" ", a, off), text.rfind("\n", a, off), a) + 1
+            we = min([x for x in (text.find(" ", off, b), text.find("\n", off, b)) if x != -1] or [b])
+            return what, bool(_URLISH_RE.search(text[ws:we]) or _URLISH_RE.match(text[a + 1:b]))
+        return "code", False
+    return where
 
 
 _RUST_TEST_ATTR_RE = re.compile(r"#\[(?:cfg\(test\)|test|tokio::test|rstest)\]")
