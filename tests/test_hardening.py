@@ -262,7 +262,12 @@ class HomeGuard(unittest.TestCase):
     def test_refuses_sensitive_places(self):
         from skillgatehouse.cli import _home_guard
         home = os.path.expanduser("~")
-        for p in (home, os.path.join(home, ".config", "gcloud"), os.path.join(home, ".claude"), "/etc", "/etc/ssh", "/"):
+        if os.name == "nt":  # the same places under their Windows names (/etc does not exist there)
+            system = os.environ.get("SystemRoot") or "C:\\Windows"
+            places = (system, os.path.join(system, "System32", "config"), os.path.splitdrive(home)[0] + "\\")
+        else:
+            places = ("/etc", "/etc/ssh", "/")
+        for p in (home, os.path.join(home, ".config", "gcloud"), os.path.join(home, ".claude")) + places:
             with self.subTest(path=p):
                 self.assertIsNotNone(_home_guard(p))
 

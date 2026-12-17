@@ -11,8 +11,9 @@ import tempfile
 import unittest
 from unittest import mock
 
-from _util import ScanCase, skill_md, write_tree
+from _util import ScanCase, run_cli, skill_md, write_tree
 from skillgatehouse import fsutil
+from skillgatehouse.cli import _guard_refuses
 from skillgatehouse.model import Severity as S, Verdict
 
 _REAL_LSTAT = os.lstat
@@ -179,6 +180,65 @@ class InstallCopy(unittest.TestCase):
             with self.assertRaises(inst.InstallError):
                 inst._copy_file(sp, os.path.join(tmp, "out.md"), listed=listed)
         self.assertFalse(os.path.exists(os.path.join(tmp, "out.md")))
+
+
+H = r"C:\Users\Armin"
+ENV = {"SystemDrive": "C:", "SystemRoot": r"C:\Windows", "ProgramData": r"C:\ProgramData",
+       "TEMP": r"C:\Users\Armin\AppData\Roaming\Mozilla", "TMP": r"C:\Users\Armin\AppData\Roaming\Mozilla"}
+
+
+class HomeGuardWindows(unittest.TestCase):
+    def test_refused(self):
+        for p in (r"C:" + "\\", r"D:" + "\\", r"\\server\share", r"C:\Windows", r"c:\windows\system32\config",
+                  r"C:\ProgramData", r"C:\ProgramData\ssh", r"C:\Users", H, r"C:\Users\Bob", r"C:\Users\Public",
+                  H + r"\AppData", H + r"\AppData\Local", H + r"\AppData\Local\Temp", H + r"\appdata\local\temp",
+                  H + r"\AppData\Roaming\Mozilla\Firefox\Profiles", H + r"\AppData\Local\Google\Chrome\User Data",
+                  H + r"\.ssh", r"C:\USERS\ARMIN\APPDATA\Roaming\x", r"C:\Users\Bob\AppData\Roaming\x", r"C:\Users\Bob\.aws",
+                  r"C:\Users\ARMINM~1\AppData\Local\Temp\x", H + r"\AppData\Local\Temp\..\..\Roaming\Mozilla",
+                  H + r"\AppData\Local\Temp\x\..\..\Microsoft\Credentials"):
+            with self.subTest(path=p):
+                self.assertTrue(_guard_refuses(p, H, True, ENV))
+
+    def test_allowed(self):
+        for p in (H + r"\AppData\Local\Temp\tmpab12\skill", H + r"\AppData\Local\Temp\1\tmpab12", H + r"\projects\pdfcraft",
+                  H + r"\.claude\skills\demo", r"D:\work\skill", r"C:\src\skill", r"C:\Users\Bob\projects\x"):
+            with self.subTest(path=p):
+                self.assertFalse(_guard_refuses(p, H, True, ENV))
+
+    def test_temp_variable_does_not_open_a_sensitive_folder(self):
+        # TEMP points at a browser profile: the profile stays refused, and so does everything below it.
+        self.assertTrue(_guard_refuses(ENV["TEMP"] + r"\Firefox\Profiles\abc.default", H, True, ENV))
+
+    def test_redirected_profile_variable_still_protects_profiles(self):
+        # USERPROFILE (and so the home folder) points somewhere else: every profile under C:\Users is still guarded.
+        self.assertTrue(_guard_refuses(r"C:\Users\Armin\AppData\Roaming\Mozilla", r"D:\elsewhere", True, ENV))
+        self.assertTrue(_guard_refuses(r"C:\Users\Armin", r"D:\elsewhere", True, ENV))
+
+
+class HomeGuardPosix(unittest.TestCase):
+    def test_refused(self):
+        for p in ("/", "/etc", "/etc/ssh", "/home", "/home/armin", "/home/armin/.ssh", "/home/bob", "/home/bob/.aws",
+                  "/Users/bob/Library/Keychains", "/root", "/root/.ssh", "/home/armin/.config/gcloud"):
+            with self.subTest(path=p):
+                self.assertTrue(_guard_refuses(p, "/home/armin", False, {}))
+
+    def test_allowed(self):
+        for p in ("/home/armin/.claude/skills/demo", "/home/armin/src/x", "/tmp/x", "/home/bob/projects/x", "/srv/skills/x"):
+            with self.subTest(path=p):
+                self.assertFalse(_guard_refuses(p, "/home/armin", False, {}))
+
+    def test_root_home(self):
+        self.assertFalse(_guard_refuses("/root/projects/x", "/root", False, {}))
+        self.assertTrue(_guard_refuses("/root/.ssh", "/root", False, {}))
+        self.assertTrue(_guard_refuses("/root", "/root", False, {}))
+        self.assertTrue(_guard_refuses("/etc/ssh", "/etc", False, {}), "a home folder variable must not open /etc")
+
+
+class CliOnWindowsPaths(unittest.TestCase):
+    def test_scan_of_a_drive_root_is_refused(self):
+        code, _, err = run_cli("scan", os.path.abspath(os.sep))
+        self.assertEqual(code, 2)
+        self.assertIn("Refusing", err)
 
 
 if __name__ == "__main__":

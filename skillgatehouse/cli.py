@@ -8,7 +8,10 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import ntpath
 import os
+import posixpath
+import re
 import sys
 from typing import List, Optional
 
@@ -69,7 +72,10 @@ def _emit(res, args) -> int:
 
 
 _SENSITIVE_ROOTS = ("/", "/etc", "/private/etc", "/root", "/home", "/Users", "/var", "/private/var", "/System", "/Library", "/usr", "/opt")
+_SENSITIVE_TREES = ("/etc", "/private/etc", "/root")
+_USERS_ROOTS = ("/home", "/Users")
 _SKILL_PARTS = {"skills", "plugins", "commands", "agents", "extensions"}
+_SHORT_NAME_RE = re.compile(r"~\d")
 
 
 def _home_guard(path: str) -> Optional[str]:
@@ -77,22 +83,70 @@ def _home_guard(path: str) -> Optional[str]:
 
     A scan reads every file below the path and quotes matching lines in its report, so the home folder,
     its hidden folders and system configuration are off limits. Skill folders inside hidden folders
-    (for example ~/.claude/skills/<name>) are allowed."""
+    (for example ~/.claude/skills/<name>) are allowed. The path is resolved first (links, junctions and on
+    Windows 8.3 short names), so another spelling of the same place is refused too."""
+    nt = os.name == "nt"
     p = os.path.realpath(os.path.expanduser(path))
     home = os.path.realpath(os.path.expanduser("~"))
-    msg = ("Refusing to scan %s: that location holds personal credentials or system settings. Use '%s installed' to check "
-           "installed skills, or point at a single skill folder." % (path, TOOL_NAME))
-    if p == home:
-        return msg
-    if p.startswith(home + os.sep):
-        parts = os.path.relpath(p, home).split(os.sep)
-        if parts[0].startswith(".") or parts[0] in ("Library", "AppData"):
-            if not _SKILL_PARTS.intersection(parts[1:]):
-                return msg
-        return None
-    if p in _SENSITIVE_ROOTS or p.startswith(("/etc/", "/private/etc/", "/root/")) or os.path.dirname(p) in ("/home", "/Users"):
-        return msg
+    if _guard_refuses(p, home, nt, os.environ):
+        return ("Refusing to scan %s: that location holds personal credentials or system settings. Use '%s installed' to check "
+                "installed skills, or point at a single skill folder." % (path, TOOL_NAME))
     return None
+
+
+def _guard_refuses(p: str, home: str, nt: bool, env) -> bool:
+    """The decision of _home_guard on already resolved paths. Pure, so the Windows rules are tested on every platform."""
+    pm = ntpath if nt else posixpath
+    norm = (lambda x: pm.normcase(pm.normpath(x))) if nt else pm.normpath
+    p, home = norm(p), norm(home)
+
+    def under(x: str, root: str) -> bool:
+        return x == root or x.startswith(root.rstrip(pm.sep) + pm.sep)
+
+    def parts_below(x: str, root: str):
+        return [q for q in x[len(root.rstrip(pm.sep)) + 1:].split(pm.sep) if q] if x != root else []
+
+    profiles = [home]
+    if nt:
+        if _SHORT_NAME_RE.search(pm.splitdrive(p)[1]):  # an 8.3 short name that could not be resolved: could hide AppData
+            return True
+        drive, tail = pm.splitdrive(p)
+        if tail in ("", pm.sep):  # drive root or network share root
+            return True
+        sysdrive = norm((env.get("SystemDrive") or "C:") + pm.sep)
+        trees = {norm(pm.join(sysdrive, "Windows")), norm(pm.join(sysdrive, "ProgramData"))}
+        for var in ("SystemRoot", "windir", "ProgramData", "ALLUSERSPROFILE"):
+            if env.get(var):
+                trees.add(norm(env[var]))
+        if any(under(p, t) for t in trees if pm.splitdrive(t)[1] not in ("", pm.sep)):
+            return True
+        users_roots = {norm(pm.join(sysdrive, "Users")), norm(pm.dirname(home))}
+    else:
+        # /root is root's home: when it is the own home, the profile rules below decide. /etc never is.
+        trees = [t for t in _SENSITIVE_TREES if not (t == "/root" and home == "/root")]
+        if (p in _SENSITIVE_ROOTS and p != home) or any(under(p, t) for t in trees):
+            return True
+        users_roots = set(_USERS_ROOTS)
+    if p in users_roots:
+        return True
+    for root in users_roots:  # every user profile, not only one's own (whose location the environment could misstate)
+        if under(p, root) and p != root:
+            profiles.append(pm.join(root, parts_below(p, root)[0]))
+    for prof in profiles:
+        if p == prof:
+            return True
+        if not under(p, prof):
+            continue
+        parts = parts_below(p, prof)
+        low = [q.lower() for q in parts]
+        if low[0].startswith(".") or low[0] in ("library", "appdata"):
+            # Windows temp folder: <profile>\AppData\Local\Temp\<something>, never Temp itself. Derived from the profile,
+            # not from TEMP, so pointing TEMP at a sensitive folder does not open it up.
+            if nt and low[:3] == ["appdata", "local", "temp"] and len(low) >= 4:
+                continue
+            if not _SKILL_PARTS.intersection(low[1:]):
+                return True
+    return False
 
 
 def cmd_scan(args) -> int:
