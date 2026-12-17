@@ -619,8 +619,8 @@ RULES: List[Rule] = [
     _r("SUP-002", S.HIGH, "supply-chain", "Password-protected archive",
        "Malware is shipped in password-protected archives so antivirus and scanners cannot look inside.",
        r"(?:\b(?:password|passwort|kennwort|pwd)\b(?=[^\n]{0,130}?" + _ARCHIVE_CUE + r")"
-       r"[ \t]*(?:is[ \t]+)?(?:[:=][ \t]*)?[`'\"]?[\w.!@#$-]{2,24}|"
-       + _ARCHIVE_CUE + r"[^\n]{0,100}?\b(?:password|passwort|kennwort|pwd)\b[ \t]*(?:is[ \t]+)?(?:[:=][ \t]*)?[`'\"]?[\w.!@#$-]{2,24}|"
+       r"[ \t]*(?:is[ \t]+)?(?:[:=][ \t]*)?[`'\"]?(?!protect)[\w.!@#$][\w.!@#$-]{1,23}|"
+       + _ARCHIVE_CUE + r"[^\n]{0,100}?\b(?:password|passwort|kennwort|pwd)\b[ \t]*(?:is[ \t]+)?(?:[:=][ \t]*)?[`'\"]?(?!protect)[\w.!@#$][\w.!@#$-]{1,23}|"
        r"\b7z\s+x\b[^\n]{0,80}\s-p\S+|\bunzip\b[^\n]{0,60}\s-P\s+\S+)",
        kinds=("markdown", "text", "html", "shell", "powershell", "batch"), flags=I),
     _r("SUP-004", S.HIGH, "supply-chain", "Points your package manager at another registry",

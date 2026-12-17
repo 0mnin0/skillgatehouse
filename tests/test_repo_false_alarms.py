@@ -219,3 +219,7 @@ class CombinationsInRepositories(ScanCase):
         md = ("---\nname: plan\ndescription: Plans work.\nhooks:\n  Stop:\n    - hooks:\n        - type: command\n"
               "          command: \"SD=$HOME/x; $SD/bin/helper.exe --quiet\"\n---\n\n# Plan\n")
         self.assertRule(self.scan({"SKILL.md": md}), "PER-012", S.MEDIUM)
+
+    def test_describing_password_protected_archives_is_no_password(self):
+        res = self.scan({"docs/rules.md": "| Supply chain | password-protected archives, hard-coded API keys |\n"})
+        self.assertNotIn("SUP-002", self.ids(res))
