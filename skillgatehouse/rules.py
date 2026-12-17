@@ -50,16 +50,20 @@ _SHELL = r"(?:sudo\s+(?:-\S+\s+){0,3})?(?:/(?:usr/)?(?:local/)?bin/)?(?:env\s+)?
 _INTERP = r"(?:sudo\s+(?:-\S+\s+){0,3})?(?:/(?:usr/)?(?:local/)?bin/)?(?:python[0-9.]*(?!\s+-m\s+json\.tool)|node|nodejs|deno|bun|perl|ruby|php|osascript|pwsh|powershell)\b"
 _DL = r"\b(?:curl|wget|aria2c|fetch)\b"
 
-EXFIL_HOSTS = (
-    r"(?:discord(?:app)?\.com/api/webhooks|hooks\.slack\.com/(?:services|workflows)|api\.telegram\.org/bot|"
+# Host names are matched as whole labels: "oast.me" must not fire inside "toast.message", nor "file.io" inside
+# "profile.io", nor "mega.nz" inside "omega.nz". Subdomains ("abc.oast.me") still match. Entries with a path
+# ("api.telegram.org/bot<token>") get only the left boundary, because the path goes on.
+_EXFIL_PATHS = r"discord(?:app)?\.com/api/webhooks|hooks\.slack\.com/(?:services|workflows)|api\.telegram\.org/bot"
+_EXFIL_DOMAINS = (
     r"webhook\.site|pipedream\.net|requestbin\.(?:com|net|io)|hookbin\.com|beeceptor\.com|requestcatcher\.com|"
     r"interact\.sh|oast\.(?:fun|live|site|online|pro|me)|burpcollaborator\.net|canarytokens\.com|"
     r"ngrok(?:-free)?\.(?:io|app|dev)|trycloudflare\.com|loca\.lt|localtunnel\.me|serveo\.net|localhost\.run|"
     r"bore\.pub|pastebin\.com|paste\.ee|hastebin\.com|termbin\.com|rentry\.(?:co|org)|ghostbin\.\w+|"
     r"transfer\.sh|file\.io|0x0\.st|gofile\.io|mega\.nz|anonfiles\.\w+|catbox\.moe|temp\.sh|oshi\.at|"
     r"bashupload\.com|filebin\.net|glitch\.me|repl\.co|duckdns\.org|ddns\.net|no-ip\.(?:com|org|biz)|"
-    r"oastify\.com|interactsh\.com|dnslog\.cn|ceye\.io|requestrepo\.com|webhook\.cool|sprunge\.us|dpaste\.(?:com|org)|paste\.rs)"
+    r"oastify\.com|interactsh\.com|dnslog\.cn|ceye\.io|requestrepo\.com|webhook\.cool|sprunge\.us|dpaste\.(?:com|org)|paste\.rs"
 )
+EXFIL_HOSTS = r"(?<![A-Za-z0-9_-])(?:" + _EXFIL_PATHS + r"|(?:" + _EXFIL_DOMAINS + r")(?![A-Za-z0-9_-]))"
 
 KNOWN_INSTALLERS = re.compile(
     r"(?:sh\.rustup\.rs|astral\.sh/|get\.docker\.com|bun\.sh/install|raw\.githubusercontent\.com/Homebrew/install|"
