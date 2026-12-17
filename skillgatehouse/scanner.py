@@ -2145,12 +2145,18 @@ class Scanner:
         """Two medium warning signs from different attack steps in one skill (for example: pre-approved shell commands
         and a webhook address) are reported together as one high finding. Same-family pairs do not count, and rules
         that are often noisy in honest skills are not part of any family."""
-        per_unit: Dict[Optional[str], Dict[str, Finding]] = {}
+        per_unit: Dict[Tuple[Optional[str], str], Dict[str, Finding]] = {}
+        kinds = {u.path: u.kind for u in getattr(self, "_units", []) or []}
+        pkg_dirs = {posixpath.dirname(f.path) for f in res.files if posixpath.basename(f.path).lower() in _PACKAGE_MANIFESTS
+                    or f.path.lower().endswith(".csproj")}
         for f in res.findings:
             fam = _FAMILY.get(f.rule_id)
-            if fam and f.severity == S.MEDIUM:
-                per_unit.setdefault(f.skill, {}).setdefault(fam, f)
-        for unit, fams in per_unit.items():
+            if not fam or f.severity != S.MEDIUM or (f.evidence or {}).get("downgraded"):
+                continue  # a sign downgraded as test code or comment does not count again here
+            # A skill or plugin is one unit. In a repository, only signs from the same package count together.
+            group = "" if kinds.get(f.skill) in ("skill", "plugin") or not f.file else _package_of(f.file, pkg_dirs)
+            per_unit.setdefault((f.skill, group), {}).setdefault(fam, f)
+        for (unit, _group), fams in per_unit.items():
             if len(fams) < 2:
                 continue
             parts = sorted(fams.items())
@@ -2289,6 +2295,21 @@ def _code_location(text: str, kind: str):
             return what, bool(_URLISH_RE.search(text[ws:we]) or _URLISH_RE.match(text[a + 1:b]))
         return "code", False
     return where
+
+
+_PACKAGE_MANIFESTS = {"cargo.toml", "package.json", "pyproject.toml", "setup.py", "go.mod", "pom.xml", "build.gradle",
+                      "build.gradle.kts", "package.swift", "composer.json", "gemfile"}
+
+
+def _package_of(rel: str, pkg_dirs: Set[str]) -> str:
+    """The nearest folder with a package manifest; without one, the top-level folder."""
+    rel = rel.split("!/", 1)[0]
+    d = posixpath.dirname(rel)
+    while d:
+        if d in pkg_dirs:
+            return d
+        d = posixpath.dirname(d)
+    return rel.split("/", 1)[0] if "/" in rel else "."
 
 
 _RUST_TEST_ATTR_RE = re.compile(r"#\[(?:cfg\(test\)|test|tokio::test|rstest)\]")
