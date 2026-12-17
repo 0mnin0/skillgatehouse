@@ -15,7 +15,9 @@ Always start the tool through its launcher with `python3 -I`, using the absolute
 python3 -I "<this skill's folder>/run.py" scan "<folder to check>" --format json
 ```
 
-Exit codes: 0 = no blocking problem, 1 = the result is RED (or YELLOW with `--fail-on yellow`), 2 = the scan could not run.
+Exit codes: 0 = no blocking problem, 1 = the result is RED (or YELLOW with `--fail-on yellow`), 2 = the scan could not run, or a file or folder could not be read or analysed. With 2 the report still holds the verdict for what was checked.
+
+If `complete` is `false` in the JSON report, part of the skill was not checked: `coverage` says how much, and `incomplete` says why when a file could not be read. Tell the user. Never call unchecked files safe.
 
 Other commands:
 

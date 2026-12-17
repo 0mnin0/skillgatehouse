@@ -1,7 +1,8 @@
 """Command line interface.
 
 Exit codes: 0 = result below the --fail-on threshold, 1 = result at or above it,
-2 = usage error or the scan could not run.
+2 = usage error, the scan could not run, or a file or folder could not be read or analysed
+(the report then still shows the traffic light for what was checked).
 """
 
 from __future__ import annotations
@@ -65,10 +66,26 @@ def _emit(res, args) -> int:
     if getattr(res, "internal_errors", 0):
         print("The scanner hit %d internal error(s); some files are unchecked (see LIM-011)." % res.internal_errors, file=sys.stderr)
         return 2
+    if res.could_not_check():
+        print("Incomplete scan: %s. The %s result covers only what was checked. Exit code 2."
+              % (coverage_summary(res), res.verdict.label.upper()), file=sys.stderr)
+        return 2
     th = FAIL_ON[args.fail_on]
     if th is not None and res.verdict >= th:
         return 1
     return 0
+
+
+def coverage_summary(res) -> str:
+    c = res.coverage()
+    parts = ["%d of %d files could not be read" % (c["files_not_read"], c["files_total"])] if c["files_not_read"] else []
+    if c["files_not_analysed"]:
+        parts.append("%d could not be analysed" % c["files_not_analysed"])
+    if c["folders_not_read"]:
+        parts.append("%d folder(s) could not be read" % c["folders_not_read"])
+    if c["stopped_early"]:
+        parts.append("the scan stopped early (a time, size or count limit)")
+    return "; ".join(parts) or "parts could not be checked"
 
 
 _SENSITIVE_ROOTS = ("/", "/etc", "/private/etc", "/root", "/home", "/Users", "/var", "/private/var", "/System", "/Library", "/usr", "/opt")
@@ -232,6 +249,10 @@ def cmd_installed(args) -> int:
         merged.skills.extend(u for u in r.skills if u.kind in ("skill", "plugin"))
         merged.errors.extend(r.errors)
         merged.partial = merged.partial or r.partial
+        merged.internal_errors += r.internal_errors
+        merged.skipped += r.skipped
+        merged.not_opened.extend(prefix + "/" + x if os.path.isdir(loc) else prefix for x in r.not_opened)
+        merged.unread_dirs.extend(prefix + "/" + x if x != "." else prefix for x in r.unread_dirs)
         merged.duration += r.duration
         merged.ioc_sources, merged.ioc_count = r.ioc_sources, r.ioc_count
     merged.findings.extend(analyze_cross(units))

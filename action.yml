@@ -26,6 +26,9 @@ outputs:
   verdict:
     description: green, yellow or red
     value: ${{ steps.scan.outputs.verdict }}
+  complete:
+    description: true if every file was read and fully checked, false otherwise (the step then fails with exit code 2 if a file could not be read or analysed)
+    value: ${{ steps.scan.outputs.complete }}
   sarif-file:
     description: Path of the SARIF report
     value: ${{ steps.scan.outputs.sarif-file }}
@@ -54,7 +57,9 @@ runs:
         status=0
         python3 -I "$GITHUB_ACTION_PATH/run.py" "${args[@]}" || status=$?
         verdict=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["verdict"])' "$RUNNER_TEMP/skillgatehouse.json" 2>/dev/null || echo unknown)
+        complete=$(python3 -I -c 'import json, sys; print(str(json.load(open(sys.argv[1], encoding="utf-8"))["complete"]).lower())' "$RUNNER_TEMP/skillgatehouse.json" 2>/dev/null || echo false)
         echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
+        echo "complete=$complete" >> "$GITHUB_OUTPUT"
         echo "sarif-file=$SGH_SARIF" >> "$GITHUB_OUTPUT"
         # Summary holds only the verdict and counts, never text copied from scanned files.
         python3 -I -c 'import json, sys
@@ -64,5 +69,15 @@ runs:
         print("")
         print("| critical | high | medium | low |")
         print("| --- | --- | --- | --- |")
-        print("| %d | %d | %d | %d |" % (c["critical"], c["high"], c["medium"], c["low"]))' "$RUNNER_TEMP/skillgatehouse.json" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+        print("| %d | %d | %d | %d |" % (c["critical"], c["high"], c["medium"], c["low"]))
+        v = d["coverage"]
+        print("")
+        print("Files: %d total, %d read, %d not read, %d not analysed, %d checked only in part, %d not opened on purpose." % (
+            v["files_total"], v["files_read"], v["files_not_read"], v["files_not_analysed"], v["files_partly_checked"], v["files_not_opened"]))
+        if d.get("incomplete"):
+            print("")
+            print("**Incomplete scan:** files or folders could not be read or analysed (exit code 2). Treat them as unchecked, not as safe.")
+        elif not d["complete"]:
+            print("")
+            print("Not everything was checked (files named like credential stores are never opened, or a file was checked only in part).")' "$RUNNER_TEMP/skillgatehouse.json" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
         exit "$status"

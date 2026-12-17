@@ -52,7 +52,9 @@ Why:
 - **YELLOW**: something needs your judgement. Each point says why.
 - **RED**: do not install.
 
-Exit codes: `0` ok, `1` the result reached `--fail-on` (default `red`), `2` the scan could not run or a file could not be analysed (the report says which).
+Exit codes: `0` ok, `1` the result reached `--fail-on` (default `red`), `2` the scan could not run, or a file or folder could not be read or analysed, or a limit stopped the scan early. With `2` the report still shows the traffic light for what was checked, including RED, and says what was not checked.
+
+Unread means unchecked. Every report counts the files: total, read, not read, not analysed, checked only in part, and not opened on purpose (files named like credential stores are never opened; that is not an error, but such a scan is not `complete` either). In JSON and SARIF, `complete` is `true` only when every file was read and fully checked, and `coverage` holds the counts and the list of unchecked files. The same rules apply to `scan`, `installed`, `install`, `update`, the MCP server and the GitHub Action.
 
 ## Commands
 
@@ -155,8 +157,8 @@ The server offers read-only tools: `scan_path`, `scan_installed`, `verify_instal
 The scanner is an attack target too. It is built to stay harmless when the skill it checks is hostile:
 
 - It only reads. No code from the scanned folder is executed, imported or evaluated, and pickles are read as opcodes only.
-- Symlinks are reported, never followed. Files are opened without following links, and nothing outside the target is read.
-- Files named like password, token or key stores are listed but never opened. It refuses to scan your whole home folder.
+- Symlinks, and on Windows junctions and other reparse points that point elsewhere, are reported, never followed. Each file is checked after opening to be the file that was listed, so a file swapped for a link in between is not read.
+- Files named like password, token or key stores are listed but never opened. It refuses to scan your whole home folder, hidden and `AppData` folders of user profiles (subfolders of the Windows temp folder are allowed), system folders and drive roots.
 - Size, depth, file-count and time limits apply (by default 30 seconds per file and 5 minutes in total). A check cut short by a size or count limit is at least YELLOW. Running out of time, an analysis error in a file or an oversized instruction file is RED, and `install` refuses. A crash in one file does not stop the others from being checked.
 - Text from scanned files is escaped before it is printed, secrets in it are masked, and reports mark it as untrusted data.
 - Its own code uses no `eval`, no `exec`, no `shell=True`, no YAML loader and no dynamic imports. Tests check this.

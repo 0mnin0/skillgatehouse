@@ -278,19 +278,8 @@ def _scan(path: str, args) -> ScanResult:
 
 
 def _unchecked(res: ScanResult) -> Tuple[bool, List[str]]:
-    """(the scan as a whole is incomplete, files that were not fully checked)."""
-    whole = bool(res.partial)
-    files = set()
-    for f in res.findings:
-        if f.rule_id.startswith("LIM-") or f.rule_id == "FS-005":
-            if f.file:
-                files.add(f.file.split("!/", 1)[0])
-            else:
-                whole = True
-    for fi in res.files:
-        if fi.partial or not fi.analyzed:
-            files.add(fi.path.split("!/", 1)[0])
-    return whole, sorted(files)
+    """(the scan as a whole is incomplete, files that were not fully checked). Same definition as `scan`."""
+    return res.unchecked()
 
 
 def _coverage_block(res: ScanResult, args, installed_files: Optional[List[str]] = None) -> bool:

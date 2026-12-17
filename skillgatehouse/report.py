@@ -15,6 +15,7 @@ import json
 import os
 import sys
 import urllib.parse
+from collections import Counter
 from typing import Any, Dict, List, Optional
 
 from . import TOOL_NAME, __version__, INFO_URI
@@ -74,6 +75,8 @@ def clean_result(res: ScanResult) -> ScanResult:
         units.append(c)
     out.skills = units
     out.excluded = [_clean_text(x, 600) for x in res.excluded]
+    out.not_opened = [_clean_text(x, 600) for x in res.not_opened]
+    out.unread_dirs = [_clean_text(x, 600) for x in res.unread_dirs]
     out.errors = [_clean_text(x, 1000) for x in res.errors]
     return out
 
@@ -99,9 +102,16 @@ def render_text(res: ScanResult, show_all: bool = False, emoji: Optional[bool] =
     out.append("%s %s - scan of %s" % (TOOL_NAME, __version__, res.target))
     out.append("")
     out.append("%sResult: %s%s - %s%s" % (c["b"] + vc, (icon + " ") if emoji else "", word, meaning, c["0"]))
+    cov = res.coverage()
+    if res.could_not_check():
+        from .cli import coverage_summary
+        out.append("%sINCOMPLETE SCAN: %s. The result covers only what was checked; treat the rest as unchecked "
+                   "(exit code 2).%s" % (c["b"] + c["r"], coverage_summary(res), c["0"]))
+    elif not res.complete:
+        out.append("Not everything was checked (see the file counts and the findings below).")
     counts = res.counts()
     shown = ", ".join("%d %s" % (counts[s.label], s.label.lower()) for s in sorted(Severity, reverse=True) if counts[s.label])
-    out.append("Files checked: %d%s   Findings: %s" % (len(res.files), " (incomplete scan)" if res.partial else "", shown or "none"))
+    out.append("Files: %s   Findings: %s" % (_coverage_text(cov), shown or "none"))
     units = [u for u in res.skills if u.kind in ("skill", "plugin")]
     if units:
         out.append("Skills/plugins found:")
@@ -113,7 +123,7 @@ def render_text(res: ScanResult, show_all: bool = False, emoji: Optional[bool] =
     if res.baseline_path:
         out.append("Accepted by your baseline %s: %d finding(s)%s" % (res.baseline_path, len(res.baselined), " (listed below)" if show_all and res.baselined else ""))
     out.append("")
-    items = [f for f in res.findings if show_all or f.severity >= min_severity]
+    items = _collapse_repeats([f for f in res.findings if show_all or f.severity >= min_severity])
     if not items:
         out.append("No findings." if not res.findings else "Only informational notes (use --all to show them).")
     else:
@@ -156,6 +166,41 @@ def render_text(res: ScanResult, show_all: bool = False, emoji: Optional[bool] =
     return "\n".join(out) + "\n"
 
 
+def _coverage_text(cov: Dict[str, Any]) -> str:
+    out = ["%d total" % cov["files_total"], "%d read" % cov["files_read"]]
+    for key, label in (("files_not_read", "not read"), ("files_not_analysed", "not analysed"), ("files_partly_checked", "checked only in part"),
+                       ("files_not_opened", "not opened on purpose (named like credential stores)"), ("folders_not_read", "folder(s) not read")):
+        if cov[key]:
+            out.append("%d %s" % (cov[key], label))
+    if cov["stopped_early"]:
+        out.append("scan stopped early")
+    return ", ".join(out)
+
+
+# Rules that can repeat for every file of a folder: shown once with a count in the text report (JSON keeps each one).
+_COLLAPSE = {"LIM-007": "%d files could not be read", "LIM-005": "%d folders could not be read"}
+
+
+def _collapse_repeats(items: List[Any], keep: int = 3) -> List[Any]:
+    out: List[Any] = []
+    groups: Dict[str, List[Any]] = {}
+    for f in items:
+        if f.rule_id in _COLLAPSE:
+            groups.setdefault(f.rule_id, []).append(f)
+    for f in items:
+        g = groups.get(f.rule_id)
+        if g is None or len(g) <= keep:
+            out.append(f)
+        elif f is g[0]:
+            reasons = Counter(str((x.evidence or {}).get("reason") or "unknown reason") for x in g)
+            names = ", ".join(x.file or "?" for x in g[:5])
+            out.append(dataclasses.replace(
+                f, title=_COLLAPSE[f.rule_id] % len(g), file="%s and %d more" % (names, len(g) - 5) if len(g) > 5 else names, line=None,
+                message="Reasons: %s. Their content is unchecked; the full list is in the JSON report." %
+                        "; ".join("%s (%d)" % (r, n) for r, n in reasons.most_common(5)), snippet=None))
+    return out
+
+
 def _quality_text(q: Dict[str, Any], c: Dict[str, str]) -> List[str]:
     q = _clean_obj(q)
     out = ["", "%sCode quality (optional Semgrep stage, not part of the result above)%s" % (c["b"], c["0"])]
@@ -182,7 +227,11 @@ def to_dict(res: ScanResult, include_files: bool = True, include_review: bool = 
         "target": res.target,
         "verdict": res.verdict.label,
         "counts": res.counts(),
-        "complete": not res.partial,
+        "complete": res.complete,
+        "coverage": dict(res.coverage(), unchecked_files=_unchecked_list(res)),
+        # Present exactly when the CLI exits with 2: a file or folder could not be read or analysed, or the scan stopped.
+        "incomplete": ("Incomplete scan: %s. The verdict covers only what was checked; treat the rest as unchecked, never as safe."
+                       % _summary(res)) if res.could_not_check() else None,
         "duration_seconds": res.duration,
         "tree_sha256": res.tree_sha256,
         "ioc": {"sources": res.ioc_sources, "indicators": res.ioc_count},
@@ -204,8 +253,17 @@ def to_dict(res: ScanResult, include_files: bool = True, include_review: bool = 
     return d
 
 
+def _unchecked_list(res: ScanResult, limit: int = 500) -> List[str]:
+    return [_clean_text(p, 600) for p in res.unchecked()[1][:limit]]
+
+
 def render_json(res: ScanResult, **kw) -> str:
     return json.dumps(to_dict(res, **kw), indent=2, ensure_ascii=True) + "\n"
+
+
+def _summary(res: ScanResult) -> str:
+    from .cli import coverage_summary
+    return coverage_summary(res)
 
 
 def _uri(path: Optional[str]) -> str:
@@ -261,9 +319,10 @@ def render_sarif(res: ScanResult, base_uri: Optional[str] = None) -> str:
         "runs": [{
             "tool": {"driver": {"name": TOOL_NAME, "version": __version__, "informationUri": INFO_URI, "rules": rules}},
             "results": results,
-            "invocations": [{"executionSuccessful": not res.errors, "toolExecutionNotifications": [
+            "invocations": [{"executionSuccessful": not (res.errors or res.could_not_check()), "toolExecutionNotifications": (
+                [{"level": "error", "message": {"text": "Incomplete scan: %s." % _summary(res)}}] if res.could_not_check() else []) + [
                 {"level": "warning", "message": {"text": e}} for e in res.errors[:20]]}],
-            "properties": {"verdict": res.verdict.label, "complete": not res.partial, "notice": UNTRUSTED_NOTICE,
+            "properties": {"verdict": res.verdict.label, "complete": res.complete, "coverage": res.coverage(), "notice": UNTRUSTED_NOTICE,
                            "baselined": len(res.baselined)},
             "originalUriBaseIds": {"%SRCROOT%": {"uri": "file:///" if base_uri is None else base_uri}},
         }],

@@ -736,12 +736,28 @@ class ScanResult:
         return bool(self.internal_errors or c["stopped_early"] or c["files_not_read"] or c["files_not_analysed"]
                     or c["folders_not_read"])
 
+    def unchecked(self) -> Tuple[bool, List[str]]:
+        """(the scan as a whole is incomplete, top-level files that were not fully checked).
+        One definition for scan, installed, install, update, the MCP server and the reports."""
+        whole = bool(self.partial or self.unread_dirs or self.skipped)
+        files = set(self.not_opened)
+        for f in self.files:
+            if f.kind == "unreadable" or not f.analyzed or f.partial:
+                files.add(f.path.split("!/", 1)[0])
+        for f in self.findings:  # safety net: every limit finding counts, also ones added by later checks
+            if f.rule_id.startswith("LIM-") or f.rule_id == "FS-005":
+                if f.file:
+                    files.add(f.file.split("!/", 1)[0])
+                else:
+                    whole = True
+        return whole, sorted(files)
+
     @property
     def complete(self) -> bool:
         """Every file was read and fully checked. Files named like credential stores are never opened, so a
         scan that met one is not complete either, although that is not an error."""
-        c = self.coverage()
-        return not (self.could_not_check() or c["files_not_opened"] or c["files_partly_checked"])
+        whole, files = self.unchecked()
+        return not (self.could_not_check() or whole or files)
 
     def counts(self) -> Dict[str, int]:
         c = {s.label: 0 for s in Severity}
@@ -919,7 +935,8 @@ class Scanner:
         unit = unit or (self._unit_for(rel) if getattr(self, "_units", None) else None)
         self._res.files.append(FileInfo(path=rel, size=size, kind="unreadable", skill=unit.path if unit else None))
         self._add(None, "LIM-007", S.MEDIUM, "limits", "A file could not be read",
-                  "'%s': %s. Its content is unchecked." % (sanitize(rel, 200), sanitize(str(why), 200)), file=rel)
+                  "'%s': %s. Its content is unchecked." % (sanitize(rel, 200), sanitize(str(why), 200)), file=rel,
+                  evidence={"reason": sanitize(str(why), 200)})
 
     def _file_failed(self, rel: str, err: Optional[BaseException]):
         res = self._res
