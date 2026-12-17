@@ -215,7 +215,10 @@ def _workflow(r: S2Result, text: str):
 _NET_CALL_RE = re.compile(r"\b(?:reqwest::|ureq::|hyper::|isahc::|attohttpc::|minreq::|curl::easy|surf::|ehttp::|"
                           r"std::net::|TcpStream::connect|UdpSocket::bind|tokio::net::)", re.I)
 _SPAWN_RE = re.compile(r"\b(?:std::process::)?Command::new\(\s*(\"[^\"\n]{1,120}\"|[\w:.()&\[\]]{1,80})")
-_SHELLISH_PROGRAM_RE = re.compile(r"\b(?:sh|bash|zsh|cmd|cmd\.exe|powershell|pwsh|curl|wget|python3?|node|perl|ruby)\b", re.I)
+_SHELLS = ("sh", "bash", "zsh", "cmd", "powershell", "pwsh")
+_FETCHERS = ("curl", "wget")
+_INTERPRETERS = ("python3?", "node", "perl", "ruby")
+_SHELLISH_PROGRAM_RE = re.compile(r"\b(?:%s)\b" % "|".join(_SHELLS + _FETCHERS + _INTERPRETERS), re.I)
 
 
 def _rust_build_script(r: S2Result, text: str):

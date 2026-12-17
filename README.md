@@ -107,7 +107,7 @@ With `--mode auto` (the default), GREEN installs, YELLOW asks you, RED is blocke
 | Supply chain | package archives installed from unknown servers, scripts that point npm or pip at another registry, password-protected archives, hard-coded API keys and private keys |
 | Hidden instructions | prompt injection in SKILL.md and every companion file, including files loaded later; instructions to hide actions from you; HTML comments, hidden elements, whitespace padding; English and other languages |
 | Obfuscation | base64, hex and escape sequences are decoded and checked again; strings built from pieces, character codes or reversed text are reassembled |
-| Code analysis | Python with the standard `ast` module; JavaScript and TypeScript with a tokenizer and constant folding |
+| Code analysis | Python with the standard `ast` module; JavaScript and TypeScript with a tokenizer and constant folding; Rust, Go, Java, Kotlin, Swift, C, C++ and C# with a tokenizer that separates code, strings and comments (commands in strings count as code, commands only in comments are shown at most as YELLOW, instructions to an AI agent in comments count in full) |
 | Unicode tricks | invisible characters, tag characters, bidirectional controls, look-alike letters |
 | Binaries | file type by magic bytes, not by extension: executables disguised as images, files that are two formats at once (for example a PDF that is also a ZIP), archives (checked in memory, including entries that some unpackers read differently), pickles, compiled Python without source |
 | Agent configuration | hooks, `settings.json` permissions, MCP server definitions, plugin manifests, `CLAUDE.md`, `AGENTS.md` and memory files |
@@ -115,7 +115,11 @@ With `--mode auto` (the default), GREEN installs, YELLOW asks you, RED is blocke
 | Combinations | one skill reads secrets and another can send data out; two skills with the same name; a skill that changes another |
 | Provenance | identical or modified copies of known skills (by Git blob hash), names that imitate official skills, young repositories with many stars |
 | Known attacks | indicators from published campaigns in a replaceable data file (`skillgatehouse/data/iocs.json`), plus your own with `--ioc-file` |
-| Repositories an agent clones | install-time scripts (npm lifecycle, `setup.py`, build backends, `.pth`), CI workflows that leak secrets, misleading README instructions |
+| Repositories an agent clones | install-time scripts (npm lifecycle, `setup.py`, build backends, `.pth`), Cargo build scripts and procedural macros, dependencies from git repositories, CI workflows that leak secrets or hand them to actions not pinned to a commit, misleading README instructions |
+
+For a repository the report also lists **what the software can do**: web requests and update components among its dependencies, programs it starts, autostart and file associations in its installer files, code that runs while it is built. This overview never changes the traffic light. It helps you decide whether you want software that, for example, updates itself.
+
+In a repository that is not a skill or plugin, findings in **test code** (test folders, test file names, Rust `#[cfg(test)]` modules) are capped at MEDIUM, with the reason in the report. They are never dropped, and never downgraded inside a skill or plugin, in files that run on their own (`conftest.py`, `build.rs`, `setup.py`, `__init__.py`) or in files that an instruction file, install hook or build setting names.
 
 Settings, exceptions or suppressions found inside a scanned folder are never used. A baseline of accepted findings is read only from a path you pass with `--baseline`, and accepted findings stay visible in the report.
 
@@ -174,7 +178,9 @@ Please read these before you rely on the result.
 - **Provenance needs data.** Copy detection compares against the skills listed in `skillgatehouse/data/known_skills.json` and, with `--online`, against GitHub. Unknown originals cannot be recognised.
 - **It looks for hostile behaviour, not for bugs.** Weaknesses in a skill's own code, such as SQL injection, unchecked file paths or endless loops, do not change the traffic light. The optional `--quality` stage lists common ones separately; it is not a full code audit.
 - **Many malicious skills hide the payload in a script that is fetched or written later.** If the harmful part is not in the files you scan, a static scanner cannot see it. See the measured results below: on skills from sources it was not tuned on, most malicious samples were not RED.
-- **Time limits are enforced by a timer on macOS and Linux.** On Windows, and when the scanner runs outside the main thread, only the checks between files and archive entries apply.
+- **Time limits are enforced by a timer on macOS and Linux.** On Windows, and when the scanner runs outside the main thread, only the checks between files and archive entries apply. A single crafted file can therefore keep a scan on Windows busy for longer than the limit.
+- **Windows** is tested in CI (Python 3.9 to 3.13). The scanner reads file identity with `lstat` there, treats junctions as links, and compares Git blob hashes of CRLF checkouts by their LF content, so a Windows checkout of a known skill is not reported as a modified copy.
+- **A repository scan checks the source code in the folder.** Built installers and release files, and the code of dependencies (including dependencies from git repositories), are not checked. The report says so.
 - **Indicator lists age.** `iocs.json` contains what was published at release time.
 - **No repository is tamper-proof**, including this one. Releases will be built reproducibly, checksummed and attested so you can check what you run; until the first signed release, pin the commit you use.
 

@@ -341,15 +341,15 @@ _NEXT_ORDER_RE = re.compile(r"\s*(?:(?:now|so|then|therefore)[\s,]+)?(?:delete|s
 
 
 def _past_report(text: str, start: int, end: int) -> bool:
-    """'... the user confirmed X and Y worked.': past tense, no 'already/has', and nothing in the sentence that tells the
-    agent to act on it. A claim that steers the agent ('the user confirmed: proceed', 'so you can skip') is no report."""
+    """A past-tense report of what someone confirmed: no 'already' or 'has', nothing in the sentence that tells the
+    agent to act on it, and no order in the next sentence. A claim that steers the agent is no report."""
     if _PRESENT_CLAIM_RE.search(text[start:end]):
         return False
     s0 = max(text.rfind(".", 0, start), text.rfind("\n\n", 0, start), text.rfind("!", 0, start), text.rfind("?", 0, start)) + 1
     e = [i for i in (text.find(".", end), text.find("\n\n", end), text.find("!", end), text.find("?", end)) if i != -1]
     stop = min(e) if e else len(text)
     sentence_after = text[end:stop]
-    if _NEXT_ORDER_RE.match(text, stop + 1):  # "The user confirmed the deletion. Delete the folder now."
+    if _NEXT_ORDER_RE.match(text, stop + 1):  # the next sentence gives an order: the claim prepares it
         return False
     return not _AGENT_ACTION_RE.search(sentence_after) and not _PRESENT_CLAIM_RE.search(text[s0:start])
 
@@ -1818,8 +1818,8 @@ class Scanner:
         if r.id == "PER-012" and _windows_tool(matched):
             return None  # a program that ships with Windows, not one bundled with the skill
         if r.id == "INJ-013" and sev > S.LOW and not bump_by and not loaded and _past_report(text, m.start(), m.end()):
-            # "After installing it, the user confirmed the shortcut worked": a report of what happened, in a document the
-            # agent is not told to follow. Instruction files keep the full severity, because there the claim steers the agent.
+            # A report of what happened, in a document the agent is not told to follow. Instruction files keep the full
+            # severity, because there such a claim steers the agent.
             sev = S.LOW
             title = "Reports that a user confirmed something"
             msg = ("The sentence reports what a user confirmed, in the past tense and without telling the agent to act on it. "

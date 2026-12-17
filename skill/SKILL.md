@@ -31,7 +31,7 @@ Other commands:
 
 ## Reading the result
 
-The JSON report has `verdict` (`green`, `yellow` or `red`), `findings` and a `review` section for each skill.
+The JSON report has `verdict` (`green`, `yellow` or `red`), `findings` and a `review` section for each skill. For a repository without skills, `review` holds one packet for the software, `abilities` lists what it can do, such as web requests, self-update, starting other programs or file associations and `scope` says what was not checked (installers, release files, dependency code). Abilities never change the verdict; mention the ones the user may not expect.
 
 - **RED**: do not install and do not run anything from it. Tell the user which findings caused it, in plain words.
 - **YELLOW**: explain each medium finding to the user and ask before installing. Do not decide for them.
