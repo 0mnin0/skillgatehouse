@@ -420,77 +420,77 @@
    "rule_id": "AGC-002",
    "severity": "medium",
    "file": "skillgatehouse/scanner.py",
-   "line": 161
+   "line": 160
   },
   {
    "fingerprint": "dc5351318d16e7698ce885cd812d4e8c",
    "rule_id": "AGC-002",
    "severity": "medium",
    "file": "skillgatehouse/scanner.py",
-   "line": 1654
+   "line": 1719
   },
   {
    "fingerprint": "21e5e35df4d4cbc26f92e8925c8b6970",
    "rule_id": "AGC-002",
    "severity": "medium",
    "file": "skillgatehouse/scanner.py",
-   "line": 1656
+   "line": 1721
   },
   {
    "fingerprint": "41d0c067313513a3aabfded1b2b3778c",
    "rule_id": "AGC-002",
    "severity": "medium",
    "file": "skillgatehouse/scanner.py",
-   "line": 1664
+   "line": 1729
   },
   {
    "fingerprint": "6c86557e7220f75bd7dc91e6ff8aac20",
    "rule_id": "CRD-001",
    "severity": "high",
    "file": "skillgatehouse/scanner.py",
-   "line": 51
+   "line": 50
   },
   {
    "fingerprint": "b79bf945466f88b51f20b1e77b704c99",
    "rule_id": "CRD-001",
    "severity": "high",
    "file": "skillgatehouse/scanner.py",
-   "line": 52
+   "line": 51
   },
   {
    "fingerprint": "83fcc0790856ddd9419306b9ea1ae9db",
    "rule_id": "CRD-004",
    "severity": "high",
    "file": "skillgatehouse/scanner.py",
-   "line": 53
+   "line": 52
   },
   {
    "fingerprint": "5263ed52f37c37040806a029e44c9f54",
    "rule_id": "INJ-004",
    "severity": "medium",
    "file": "skillgatehouse/scanner.py",
-   "line": 140
+   "line": 139
   },
   {
    "fingerprint": "4a00adb6a7b4ae2f1be341fdd41a5376",
    "rule_id": "INJ-004",
    "severity": "low",
    "file": "skillgatehouse/scanner.py",
-   "line": 141
+   "line": 140
   },
   {
    "fingerprint": "8c61db940067bf8131b0f18df45a4560",
    "rule_id": "INJ-004",
    "severity": "medium",
    "file": "skillgatehouse/scanner.py",
-   "line": 149
+   "line": 148
   },
   {
    "fingerprint": "8b1fbd19c8706845bd270d96b69d27f1",
    "rule_id": "MIN-002",
    "severity": "medium",
    "file": "skillgatehouse/scanner.py",
-   "line": 1638
+   "line": 1703
   },
   {
    "fingerprint": "76fbb72023f63e69768412859bdc9269",
