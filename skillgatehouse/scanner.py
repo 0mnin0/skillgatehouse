@@ -892,6 +892,15 @@ class Scanner:
             return self._finish(res)
         self._units = self._find_units(entries)
         res.skills = self._units
+        # When (almost) every file carries the executable flag, the file system sets it for everything (a Windows drive
+        # under WSL, FAT/exFAT, many network shares). Then the flag says nothing about a single file.
+        n_exec = sum(1 for _, _, st in entries if st.st_mode & 0o111)
+        self._exec_noise = len(entries) >= 20 and n_exec >= 0.9 * len(entries)
+        if self._exec_noise:
+            self._add_global("FS-004", S.LOW, "evasion", "Almost every file is marked as executable",
+                             "%d of %d files have the executable flag, as on a Windows drive mounted in WSL or a FAT, exFAT or "
+                             "network file system. The flag carries no information here, so it is not reported per file."
+                             % (n_exec, len(entries)))
         for f in res.findings:
             if f.skill is None and f.file:
                 f.skill = self._unit_for(f.file).path
@@ -1275,7 +1284,8 @@ class Scanner:
                       "Only the first %d MB were checked.%s" % (self.lim.max_file_bytes // 1048576,
                                                               " An AI agent would read all of it." if big else ""))
         self._ioc_file(ctx, rel, sha)
-        if st is not None and (st.st_mode & 0o111) and kind in ("markdown", "text", "json", "yaml") and not data.startswith(b"#!"):
+        if st is not None and (st.st_mode & 0o111) and kind in ("markdown", "text", "json", "yaml") and not data.startswith(b"#!") \
+                and not getattr(self, "_exec_noise", False):
             self._add(ctx, "FS-004", S.LOW, "evasion", "Document is marked as executable",
                       "'%s' is a %s file but has the executable flag set." % (rel, kind))
         try:

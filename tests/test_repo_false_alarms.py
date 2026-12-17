@@ -1,6 +1,9 @@
 """False alarms found when scanning a real desktop application repository, each with a counter-test that the
 attack the rule is meant for is still found. Fixtures are small, made-up code in the same shape; harmless text only."""
-from _util import ScanCase, skill_md
+import os
+import unittest
+
+from _util import ScanCase, scan_path, skill_md, write_tree
 from skillgatehouse.model import Severity as S, Verdict
 
 
@@ -150,3 +153,31 @@ class BundledExe(ScanCase):
             with self.subTest(file=name):
                 res = self.scan({"SKILL.md": skill_md(), name: body}, sub=name.replace(".", "_"))
                 self.assertRule(res, "PER-012", S.MEDIUM, file=name)
+
+
+class ExecutableFlags(ScanCase):
+    def _chmod_all(self, root, mode):
+        import os
+        for d, _, fs in os.walk(root):
+            for f in fs:
+                os.chmod(os.path.join(d, f), mode)
+
+    @unittest.skipIf(os.name == "nt", "Windows has no executable flag on documents")
+    def test_flag_on_every_file_is_one_note(self):
+        files = {"doc%02d.md" % i: "Notes %d.\n" % i for i in range(25)}
+        root = os.path.join(self.tmp, "wsl")
+        write_tree(root, files)
+        self._chmod_all(root, 0o777)
+        res = scan_path(root)
+        hits = [f for f in res.findings if f.rule_id == "FS-004"]
+        self.assertEqual(len(hits), 1, [h.file for h in hits])
+        self.assertIsNone(hits[0].file)
+
+    @unittest.skipIf(os.name == "nt", "Windows has no executable flag on documents")
+    def test_single_executable_document_is_still_reported(self):
+        files = {"doc%02d.md" % i: "Notes %d.\n" % i for i in range(25)}
+        root = os.path.join(self.tmp, "normal")
+        write_tree(root, files)
+        os.chmod(os.path.join(root, "doc03.md"), 0o755)
+        res = scan_path(root)
+        self.assertEqual([f.file for f in res.findings if f.rule_id == "FS-004"], ["doc03.md"])
