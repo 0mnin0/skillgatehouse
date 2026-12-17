@@ -202,14 +202,15 @@ def _ident_char(c: str) -> bool:
     return c.isalnum() or c == "_"
 
 
-def c_family_comments(text: str, kind: str) -> List[Tuple[int, int]]:
+def c_family_spans(text: str, kind: str) -> Tuple[List[Tuple[int, int]], List[Tuple[int, int]]]:
     """(start, end) of every comment in Rust, Go, Java, Kotlin, Swift, C, C++ or C# source.
 
     Strings are skipped with the rules of each language (raw and multi-line strings, C# verbatim strings, character
     literals versus Rust lifetimes), so a comment marker inside a string is no comment and a quote inside a comment
     starts no string. Unterminated strings and comments run to the end of the line or of the file, as a compiler
-    would treat them, so text can never be both code and comment."""
+    would treat them, so text can never be both code and comment. Returns (comments, string and character literals)."""
     spans: List[Tuple[int, int]] = []
+    strings: List[Tuple[int, int]] = []
     n = len(text)
     i = 0
     nested = kind in _NESTED_BLOCKS
@@ -242,26 +243,34 @@ def c_family_comments(text: str, kind: str) -> List[Tuple[int, int]]:
             m = _RUST_RAW.match(text, i)
             if m:
                 end = text.find('"' + m.group(1), m.end())
-                i = n if end == -1 else end + 1 + len(m.group(1))
+                j = n if end == -1 else end + 1 + len(m.group(1))
+                strings.append((i, j))
+                i = j
                 continue
         if kind == "cpp" and c in "uULR" and not _ident_char(prev):
             m = _CPP_RAW.match(text, i)
             if m:
                 end = text.find(")" + m.group(1) + '"', m.end())
-                i = n if end == -1 else end + 2 + len(m.group(1))
+                j = n if end == -1 else end + 2 + len(m.group(1))
+                strings.append((i, j))
+                i = j
                 continue
         if kind == "swift" and c == "#":
             m = _SWIFT_RAW.match(text, i)
             if m:
                 end = text.find(m.group(2) + m.group(1), m.end())
-                i = n if end == -1 else end + len(m.group(2)) + len(m.group(1))
+                j = n if end == -1 else end + len(m.group(2)) + len(m.group(1))
+                strings.append((i, j))
+                i = j
                 continue
         if kind == "csharp" and c in '$"':
             m = _CSHARP_RAW.match(text, i)
             if m:
                 q = m.group(1)
                 end = text.find(q, m.end())
-                i = n if end == -1 else end + len(q)
+                j = n if end == -1 else end + len(q)
+                strings.append((i, j))
+                i = j
                 continue
         if kind == "csharp" and c in "@$" and (text.startswith('@"', i) or text.startswith('$@"', i) or text.startswith('@$"', i)):
             j = text.index('"', i) + 1
@@ -272,15 +281,20 @@ def c_family_comments(text: str, kind: str) -> List[Tuple[int, int]]:
                         continue
                     break
                 j += 1
+            strings.append((i, min(n, j + 1)))
             i = j + 1
             continue
         if c == '"' and text.startswith('"""', i) and kind in ("java", "kotlin", "swift"):
             end = text.find('"""', i + 3)
-            i = n if end == -1 else end + 3
+            j = n if end == -1 else end + 3
+            strings.append((i, j))
+            i = j
             continue
         if c == "`" and kind == "go":
             end = text.find("`", i + 1)
-            i = n if end == -1 else end + 1
+            j = n if end == -1 else end + 1
+            strings.append((i, j))
+            i = j
             continue
         if c == '"' or (c == "'" and kind not in ("swift", "rust")):
             if c == "'" and kind == "cpp" and _ident_char(prev):  # digit separator: 1'000'000
@@ -289,14 +303,21 @@ def c_family_comments(text: str, kind: str) -> List[Tuple[int, int]]:
             j = i + 1
             while j < n and text[j] != c and text[j] != "\n":
                 j += 2 if text[j] == "\\" else 1
+            strings.append((i, min(n, j + 1)))
             i = j + 1
             continue
         if c == "'" and kind == "rust":
             m = _RUST_CHAR.match(text, i)
+            if m:
+                strings.append((i, m.end()))
             i = m.end() if m else i + 1  # otherwise a lifetime ('a) or a loop label
             continue
         i += 1
-    return spans
+    return spans, strings
+
+
+def c_family_comments(text: str, kind: str) -> List[Tuple[int, int]]:
+    return c_family_spans(text, kind)[0]
 
 
 def blank_spans(text: str, spans: List[Tuple[int, int]], keep: bool = False) -> str:

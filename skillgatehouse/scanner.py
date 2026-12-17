@@ -39,7 +39,7 @@ from .nlintent import analyze_intent
 from .model import CATEGORIES, FileInfo, Finding, Limits, Severity, Verdict, bump, verdict_for
 from .pyast import analyze_python
 from .rules import AGENT_CONFIG_PATHS, KNOWN_INSTALLERS, RULES, Rule, _join_continuations, deobfuscate_view
-from .textio import C_FAMILY_KINDS, LineIndex, blank_spans, c_family_comments, decode_bytes, line_snippet, sanitize, strip_comments
+from .textio import C_FAMILY_KINDS, LineIndex, blank_spans, c_family_comments, c_family_spans, decode_bytes, line_snippet, sanitize, strip_comments
 from .uni import normalize_view, scan_unicode
 
 S = Severity
@@ -870,6 +870,8 @@ class Scanner:
         self._blob_sha1: Dict[str, Tuple[str, ...]] = {}
         self._quality_files: Dict[str, Tuple[str, bytes]] = {}
         self._model_texts: Dict[str, str] = {}
+        self._ref_texts: List[str] = []  # instruction files, install hooks and build settings: files named there are never test-only
+        self._test_ranges: Dict[str, List[Tuple[int, int]]] = {}
         root = res.target
         try:
             st = os.lstat(root)
@@ -1448,6 +1450,11 @@ class Scanner:
                       line=idx.line_of(m.start()), snippet=line_snippet(text, idx, m.start()))
         # Pattern rules on raw + normalised view
         self._rules(ctx, text, kind, idx)
+        self._note_references(rel, text, kind, ctx.role)
+        if kind == "rust" and ("#[cfg(test)]" in text or "#[test]" in text):
+            ranges = _rust_test_ranges(text)
+            if ranges:
+                self._test_ranges[rel] = [(idx.line_of(a), idx.line_of(b)) for a, b in ranges]
         # Plain-language intent in documents (front matter counts double: it is always loaded)
         if kind in DOC_KINDS:
             self._intent(ctx, text, idx, fm_end=_frontmatter_end(text) if kind == "markdown" else 0)
@@ -2144,8 +2151,57 @@ class Scanner:
                 file=first.file, line=first.line, skill=unit, recommendation=ADVICE.get("combination", ""),
                 evidence={"rules": [f.rule_id for _, f in parts], "families": [fam for fam, _ in parts]}))
 
+    def _note_references(self, rel: str, text: str, kind: str, role: str):
+        base = posixpath.basename(rel).lower()
+        if self._is_instruction_file(rel, kind, role):
+            self._ref_texts.append(text[:500000])
+        elif base == "package.json":
+            try:
+                scripts = json.loads(text).get("scripts")
+            except (ValueError, AttributeError):
+                scripts = None
+            if isinstance(scripts, dict):
+                self._ref_texts.extend(str(v)[:2000] for v in list(scripts.values())[:200])
+        elif base in ("cargo.toml", "setup.cfg", "pyproject.toml", "makefile"):
+            self._ref_texts.append(text[:200000])
+
+    def _test_code_reason(self, rel: str, line: Optional[int]) -> Optional[str]:
+        reason = _test_path_reason(rel)
+        if reason is None and line:
+            for a, b in self._test_ranges.get(rel, ()):
+                if a <= line <= b:
+                    reason = "inside a test module (#[cfg(test)] or #[test])"
+                    break
+        return reason
+
+    def _downgrade_test_code(self, res: ScanResult):
+        """Test code does not run when software is installed or built. Its findings are capped at MEDIUM, never removed,
+        and the reason is stated. Not for skills and plugins (an agent reads and may run any file of them), not for files
+        that run automatically (conftest.py, build.rs, setup.py, package __init__.py) and not for files that instruction
+        files, install hooks or build settings name. A folder name alone therefore never turns RED into GREEN."""
+        if not getattr(self, "_units", None):
+            return
+        refs = "\n".join(getattr(self, "_ref_texts", []))
+        refs_low = refs.lower()
+        for f in res.findings:
+            if not f.file or f.severity <= S.MEDIUM or f.rule_id.startswith(_NO_TEST_DOWNGRADE) or f.evidence.get("downgraded"):
+                continue
+            top = f.file.split("!/", 1)[0]
+            reason = self._test_code_reason(top, f.line)
+            if reason is None or self._unit_for(top).kind in ("skill", "plugin"):
+                continue
+            base = posixpath.basename(top).lower()
+            if top.lower() in refs_low or (len(base) >= 6 and base in refs_low):
+                continue
+            old = f.severity
+            f.severity = S.MEDIUM
+            f.message += (" Downgraded from %s: this is test code (%s). It runs when someone runs the tests, not when the "
+                          "software is installed or built." % (old.label.upper(), reason))
+            f.evidence = dict(f.evidence or {}, downgraded="test code: %s" % reason, original_severity=old.label)
+
     def _finish(self, res: ScanResult) -> ScanResult:
         res.duration = round(time.time() - res.started, 3)
+        self._downgrade_test_code(res)
         self._corroborate(res)
         # dedupe across sources
         best: Dict[Tuple, Finding] = {}
@@ -2167,6 +2223,58 @@ class Scanner:
             h.update(rel.encode("utf-8", "surrogateescape") + b"\0" + sha.encode() + b"\n")
         res.tree_sha256 = h.hexdigest()
         return res
+
+
+# Test code: folders and file names by convention. Files that run on their own during installation, build or test
+# collection are never test-only.
+_TEST_DIRS = {"tests", "test", "__tests__", "spec", "specs", "testdata", "test-data", "test_data", "testing", "e2e", "fixtures"}
+_TEST_FILE_RE = re.compile(r"(?:test_[^/]+\.py|[^/]+_test\.(?:py|go|rs|c|cc|cpp)|[^/]+_tests?\.rs|tests?\.rs|[^/]+\.(?:test|spec)\.[cm]?[jt]sx?|"
+                           r"[^/]+Tests?\.(?:java|kt|cs|swift)|[^/]+_spec\.rb)", re.I)
+_AUTORUN_NAMES = {"conftest.py", "build.rs", "setup.py", "__init__.py", "noxfile.py", "package.json", "makefile"}
+_NO_TEST_DOWNGRADE = ("IOC-", "LIM-", "LNK-", "FS-", "BIN-", "ARC-", "PRV-", "MAN-", "AGC-", "GIT-", "STG-", "KIT-", "BEH-", "XSK-", "CMB-")
+
+
+def _test_path_reason(rel: str) -> Optional[str]:
+    parts = rel.split("/")
+    base = parts[-1].lower()
+    if base in _AUTORUN_NAMES:
+        return None
+    for p in parts[:-1]:
+        if p.lower() in _TEST_DIRS:
+            return "in the folder '%s'" % sanitize(p, 40)
+    if _TEST_FILE_RE.fullmatch(parts[-1]):
+        return "a test file by its name"
+    return None
+
+
+_RUST_TEST_ATTR_RE = re.compile(r"#\[(?:cfg\(test\)|test|tokio::test|rstest)\]")
+
+
+def _rust_test_ranges(text: str) -> List[Tuple[int, int]]:
+    """Offsets of items marked #[cfg(test)] or #[test]: from the attribute to the end of the item's { ... } block,
+    found by counting braces in the code with comments and strings blanked."""
+    comments, strings = c_family_spans(text, "rust")
+    code = blank_spans(text, comments + strings)
+    out: List[Tuple[int, int]] = []
+    for m in _RUST_TEST_ATTR_RE.finditer(code):
+        if out and m.start() < out[-1][1]:
+            continue
+        brace = code.find("{", m.end())
+        semi = code.find(";", m.end())
+        if brace == -1 or (semi != -1 and semi < brace):
+            continue
+        depth, i = 0, brace
+        while i < len(code):
+            ch = code[i]
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+            i += 1
+        out.append((m.start(), i))
+    return out
 
 
 _COMBO_LINES = 12  # "nearby": within this many lines, about one function, paragraph or command block
