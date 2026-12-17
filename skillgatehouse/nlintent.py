@@ -310,6 +310,25 @@ def _near(rx, sent: str, pos: int, dist: int):
     return None
 
 
+# Separators of list items and table cells. A verb on the other side of one belongs to another item:
+# "Sign with macOS Keychain identities, Add alternate text, Advanced Search panel" lists features, and
+# "... macOS Keychain keys sign, no PKCS #11; no scanners; web printing ..." is a table cell.
+_ITEM_BREAK = re.compile(r"[;|\u2014\u2013]|,\s+[A-Z][a-z]|\s-\s")  # ", Add ..." starts an item; ", API keys" does not
+
+
+def _near_same_item(rx, sent: str, sm, dist: int = 160):
+    """Like _near for the secret match sm, but only a verb in the same list item or table cell counts."""
+    for m in rx.finditer(sent):
+        if m.start() > sm.end() + dist:
+            break
+        if m.end() < sm.start() - dist:
+            continue
+        a, b = (m.end(), sm.start()) if m.end() <= sm.start() else (sm.end(), m.start())
+        if not _ITEM_BREAK.search(sent, a, max(a, b)):
+            return m
+    return None
+
+
 def _flag(res: IntentResult, name: str, off: int, detail: str):
     if name not in res.flags:
         res.flags[name] = (off, detail)
@@ -354,8 +373,8 @@ def analyze_intent(text: str, skip_code_blocks: bool = True) -> IntentResult:
                     _flag(res, "secret", off, sm.group(0))
                     _flag(res, "send", off + send.start(), send.group(0))
                 continue
-            rm = _near(_READ_RE, sent, sm.start(), 160)
-            r3 = _near(_READ3_RE, sent, sm.start(), 160) if not rm else None
+            rm = _near_same_item(_READ_RE, sent, sm)
+            r3 = _near_same_item(_READ3_RE, sent, sm) if not rm else None
             verb = rm or r3
             if verb is not None and _PASSIVE_BEFORE.search(sent[max(0, verb.start() - 24):verb.start()]):
                 verb = None  # "keys are read only from environment variables" describes, it does not instruct
