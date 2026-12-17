@@ -30,6 +30,7 @@ import time
 from typing import Dict, List, Optional, Tuple
 
 from . import TOOL_NAME, __version__
+from .fsutil import is_link
 
 LOCK_VERSION = 1
 # A skill name is a folder name below the install destination: never a path.
@@ -88,8 +89,12 @@ def walk_files(root: str, max_files: int = 20000, max_depth: int = 40) -> Tuple[
             return
         for e in entries:
             r = e.name if not rel else rel + "/" + e.name
-            st = e.stat(follow_symlinks=False)
-            if stat.S_ISLNK(st.st_mode):
+            try:
+                st = os.lstat(e.path)  # not DirEntry.stat(): see fsutil
+            except OSError as err:
+                problems.append("unreadable: %s (%s)" % (r, getattr(err, "strerror", None) or type(err).__name__))
+                continue
+            if is_link(st):  # symbolic links, and junctions on Windows
                 problems.append("link: " + r)
             elif stat.S_ISDIR(st.st_mode):
                 if e.name == ".git":

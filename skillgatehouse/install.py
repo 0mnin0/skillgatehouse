@@ -30,6 +30,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from .filetypes import ARCHIVE_KINDS, EXECUTABLE_KINDS
 from .github import GitHub, GitHubError, Source, check_path, parse_source
+from .fsutil import O_BINARY, O_NOFOLLOW, is_link, open_listed
 from .lockfile import Lockfile, sha256_file, verify_entry, walk_files
 from .model import Finding, Severity, Verdict, verdict_for
 from .provenance import compare_with_known, github_checks, load_known, local_units
@@ -86,16 +87,22 @@ def fetch_local(src_dir: str, into: str) -> List[str]:
             raise InstallError("source is larger than %d MB" % (MAX_COPY_BYTES // 1048576))
         dp = os.path.join(into, *rel.split("/"))
         os.makedirs(os.path.dirname(dp), mode=0o700, exist_ok=True)
-        _copy_file(sp, dp, executable=bool(st.st_mode & 0o100))
+        _copy_file(sp, dp, executable=bool(st.st_mode & 0o100), listed=st)
     return problems
 
 
-def _copy_file(sp: str, dp: str, executable: bool = False):
-    fd = os.open(sp, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0))
+def _copy_file(sp: str, dp: str, executable: bool = False, listed=None):
+    """Copy one regular file. The source must still be the file that was listed (`listed`, or its lstat now):
+    a file swapped for a link or another file in between is refused, also on Windows where open() follows links."""
     try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
+        listed = listed if listed is not None else os.lstat(sp)
+        if is_link(listed) or not stat.S_ISREG(listed.st_mode):
             raise InstallError("not a regular file: %s" % sp)
-        out = os.open(dp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0),
+        fd = open_listed(sp, listed)
+    except OSError as e:
+        raise InstallError("%s: %s" % (sp, getattr(e, "strerror", None) or e))
+    try:
+        out = os.open(dp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | O_NOFOLLOW | O_BINARY,
                       0o700 if executable else 0o600)
         try:
             while True:

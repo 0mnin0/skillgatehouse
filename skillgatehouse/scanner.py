@@ -29,6 +29,7 @@ from .agentcfg import INSTRUCTION_FILES, analyze_config, config_kind
 from .archives import binary_strings, embedded_payloads, inspect_archive, inspect_ole, inspect_pdf, inspect_pickle, trailing_zip
 from .encoded import find_blobs
 from .github import git_blob_sha1
+from .fsutil import is_link, link_target_inside, open_listed
 from .filetypes import (ARCHIVE_KINDS, EXECUTABLE_KINDS, MEDIA_KINDS, classify, describe, extension_mismatch)
 from .injection import AI_DIRECT_RE, INJ_RULES, hidden_blocks, padding_tricks
 from .ioc import IocDb, IocMatch, load_db
@@ -42,9 +43,7 @@ from .textio import LineIndex, decode_bytes, line_snippet, sanitize, strip_comme
 from .uni import normalize_view, scan_unicode
 
 S = Severity
-O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 O_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
-O_BINARY = getattr(os, "O_BINARY", 0)
 
 ALL_TEXT_RULES: List[Rule] = RULES + INJ_RULES
 # Credential stores are never opened, wherever they appear (the scanner never reads credentials).
@@ -696,9 +695,12 @@ class ScanResult:
     findings: List[Finding] = field(default_factory=list)
     skills: List[SkillUnit] = field(default_factory=list)
     excluded: List[str] = field(default_factory=list)
-    partial: bool = False
+    partial: bool = False  # the scan as a whole stopped early (time, file count, depth or data limit)
     errors: List[str] = field(default_factory=list)
     internal_errors: int = 0
+    not_opened: List[str] = field(default_factory=list)  # named like credential stores: never opened, on purpose
+    unread_dirs: List[str] = field(default_factory=list)  # folders that could not be listed
+    skipped: int = 0  # listed files never reached because the scan stopped early
     started: float = 0.0
     duration: float = 0.0
     ioc_sources: List[str] = field(default_factory=list)
@@ -712,6 +714,34 @@ class ScanResult:
     @property
     def verdict(self) -> Verdict:
         return verdict_for(f.severity for f in self.findings)
+
+    def coverage(self) -> Dict[str, Any]:
+        """What was and was not checked. Archive members are not counted; their archive is."""
+        top = [f for f in self.files if "!/" not in f.path]
+        unreadable = sum(1 for f in top if f.kind == "unreadable")
+        return {
+            "files_total": len(top) + len(self.not_opened) + self.skipped,
+            "files_read": len(top) - unreadable,
+            "files_not_read": unreadable + self.skipped,
+            "files_not_opened": len(self.not_opened),
+            "files_not_analysed": sum(1 for f in top if f.kind != "unreadable" and not f.analyzed),
+            "files_partly_checked": sum(1 for f in top if f.analyzed and f.partial),
+            "folders_not_read": len(self.unread_dirs),
+            "stopped_early": bool(self.partial),
+        }
+
+    def could_not_check(self) -> bool:
+        """A file or folder could not be read or analysed, or the scan stopped early. The CLI exits with 2."""
+        c = self.coverage()
+        return bool(self.internal_errors or c["stopped_early"] or c["files_not_read"] or c["files_not_analysed"]
+                    or c["folders_not_read"])
+
+    @property
+    def complete(self) -> bool:
+        """Every file was read and fully checked. Files named like credential stores are never opened, so a
+        scan that met one is not complete either, although that is not an error."""
+        c = self.coverage()
+        return not (self.could_not_check() or c["files_not_opened"] or c["files_partly_checked"])
 
     def counts(self) -> Dict[str, int]:
         c = {s.label: 0 for s in Severity}
@@ -794,6 +824,7 @@ class Scanner:
         for e in self.iocs.errors:
             res.errors.append("IoC file: " + e)
         self._res = res
+        self._units = []  # set after the walk; findings added while walking are attributed then
         self._deadline = time.monotonic() + self.lim.timeout_seconds
         self._total_bytes = 0
         self._file_hashes: List[Tuple[str, str]] = []
@@ -807,7 +838,7 @@ class Scanner:
             res.errors.append("cannot read target: %s" % e.strerror)
             self._add_global("LIM-001", S.MEDIUM, "limits", "Target could not be read", "The path does not exist or cannot be opened.")
             return self._finish(res)
-        if stat.S_ISLNK(st.st_mode):
+        if is_link(st):
             self._add_global("LNK-002", S.MEDIUM, "evasion", "The target itself is a symbolic link",
                              "Pass the real folder instead. Links are never followed.")
             return self._finish(res)
@@ -822,6 +853,12 @@ class Scanner:
             return self._finish(res)
         self._units = self._find_units(entries)
         res.skills = self._units
+        for f in res.findings:
+            if f.skill is None and f.file:
+                f.skill = self._unit_for(f.file).path
+        for fi in res.files:
+            if fi.skill is None:
+                fi.skill = self._unit_for(fi.path).path
         with _Watchdog() as wd:
             try:
                 for abspath, rel, st in entries:
@@ -857,6 +894,9 @@ class Scanner:
             except _Timeout:  # the timer fired between two files
                 wd.disarm()
                 self._time_limit()
+        if res.partial:
+            done = {fi.path for fi in res.files}
+            res.skipped = sum(1 for _, rel, _ in entries if rel not in done)
         if time.monotonic() > self._deadline:
             self._time_limit()
         if self.opt.quality:
@@ -873,6 +913,13 @@ class Scanner:
         self._add_global("LIM-003", S.HIGH, "limits", "Scan time limit reached",
                          "Not everything was checked within %d seconds, so the result is incomplete. Treat the skill as "
                          "unchecked; text crafted to slow scanners down is a known trick." % self.lim.timeout_seconds)
+
+    def _unreadable(self, rel: str, why: str, size: int = 0, unit: Optional[SkillUnit] = None):
+        """A file that could not be read is listed as unread and reported; its content is unchecked."""
+        unit = unit or (self._unit_for(rel) if getattr(self, "_units", None) else None)
+        self._res.files.append(FileInfo(path=rel, size=size, kind="unreadable", skill=unit.path if unit else None))
+        self._add(None, "LIM-007", S.MEDIUM, "limits", "A file could not be read",
+                  "'%s': %s. Its content is unchecked." % (sanitize(rel, 200), sanitize(str(why), 200)), file=rel)
 
     def _file_failed(self, rel: str, err: Optional[BaseException]):
         res = self._res
@@ -908,7 +955,9 @@ class Scanner:
                 items = sorted(it, key=lambda e: e.name)
         except OSError as e:
             res.errors.append("cannot list %s: %s" % (reldir or ".", e.strerror))
-            self._add_global("LIM-005", S.MEDIUM, "limits", "A folder could not be read", "Folder %s: %s." % (reldir or ".", e.strerror))
+            res.unread_dirs.append(reldir or ".")
+            self._add(None, "LIM-005", S.MEDIUM, "limits", "A folder could not be read",
+                      "Folder %s: %s. Nothing inside it was checked." % (sanitize(reldir or ".", 200), e.strerror), file=reldir or None)
             return
         for e in items:
             rel = posixpath.join(reldir, e.name) if reldir else e.name
@@ -920,10 +969,13 @@ class Scanner:
                           "'%s' has characters in its name that terminals and editors hide or interpret. That is a way to disguise "
                           "a file or to manipulate what you see in a report." % sanitize(rel, 300), file=rel)
             try:
-                st = e.stat(follow_symlinks=False)
-            except OSError:
+                # os.lstat, not DirEntry.stat(): on Windows the latter reports inode and device as 0, so the check
+                # that the opened file is the listed one would fail for every file.
+                st = os.lstat(e.path)
+            except OSError as err:
+                self._unreadable(rel, getattr(err, "strerror", None) or type(err).__name__)
                 continue
-            if stat.S_ISLNK(st.st_mode):
+            if is_link(st):
                 self._symlink(absdir, e, rel)
                 continue
             if stat.S_ISDIR(st.st_mode):
@@ -937,6 +989,7 @@ class Scanner:
                           "'%s' has the name of a key, password or token file. It was checked like any other file because it is "
                           "part of the downloaded skill, not one of your own files." % sanitize(rel, 200), file=rel)
             if stat.S_ISREG(st.st_mode) and not self.opt.read_credential_named and is_credential_name(e.name, posixpath.basename(reldir)):
+                res.not_opened.append(rel)
                 self._add(None, "FS-005", S.MEDIUM, "credentials", "Contains a file named like a credential store (not opened)",
                           "'%s' has the name of a password, key or token file. This scanner never reads such files, so its content is unchecked. Skills should never ship credentials." % rel,
                           file=rel)
@@ -961,7 +1014,7 @@ class Scanner:
                 st = os.lstat(p)
             except OSError:
                 return False
-            if stat.S_ISLNK(st.st_mode):
+            if is_link(st):
                 self._add(None, "LNK-001", S.HIGH, "evasion", "Symbolic link points outside the skill",
                           "'%s' is a link. Folders inside .git are never followed by this scanner, because a linked hooks folder "
                           "can point anywhere on your computer." % sanitize(r, 200), file=r)
@@ -970,6 +1023,7 @@ class Scanner:
 
         def take(p: str, r: str, name: str, st) -> bool:
             if not self.opt.read_credential_named and is_credential_name(name):
+                self._res.not_opened.append(r)
                 self._add(None, "FS-005", S.MEDIUM, "credentials", "Contains a file named like a credential store (not opened)",
                           "'%s' has the name of a password, key or token file. It was not opened." % sanitize(r, 200), file=r)
                 return False
@@ -982,14 +1036,14 @@ class Scanner:
             p = os.path.join(absdir, "info", "attributes")
             try:
                 st = os.lstat(p)
-                if stat.S_ISREG(st.st_mode):
+                if stat.S_ISREG(st.st_mode) and not is_link(st):
                     take(p, rel + "/info/attributes", "attributes", st)
             except OSError:
                 pass
         p = os.path.join(absdir, "config")
         try:
             st = os.lstat(p)
-            if stat.S_ISREG(st.st_mode):
+            if stat.S_ISREG(st.st_mode) and not is_link(st):
                 take(p, rel + "/config", "config", st)
         except OSError:
             pass
@@ -1004,12 +1058,13 @@ class Scanner:
         for e in items:
             if e.name.endswith(".sample"):
                 continue
-            try:
-                st = e.stat(follow_symlinks=False)
-            except OSError:
-                continue
             r = rel + "/hooks/" + e.name
-            if stat.S_ISLNK(st.st_mode):
+            try:
+                st = os.lstat(e.path)
+            except OSError as err:
+                self._unreadable(r, getattr(err, "strerror", None) or type(err).__name__)
+                continue
+            if is_link(st):
                 self._symlink(hooks, e, r)
                 continue
             if stat.S_ISREG(st.st_mode) and take(e.path, r, e.name, st):
@@ -1022,9 +1077,7 @@ class Scanner:
             target = os.readlink(entry.path)
         except OSError:
             target = "?"
-        root = self._res.target
-        resolved = os.path.normpath(os.path.join(absdir, target))
-        inside = resolved == root or resolved.startswith(root.rstrip(os.sep) + os.sep)
+        inside = target != "?" and link_target_inside(self._res.target, absdir, target)
         if not inside:
             self._add(None, "LNK-001", S.HIGH, "evasion", "Symbolic link points outside the skill",
                       "'%s' links to '%s'. Installing it could expose or overwrite files elsewhere on your computer. Links are never followed by this scanner." % (rel, sanitize(target, 120)),
@@ -1100,13 +1153,10 @@ class Scanner:
     def _read(self, abspath: str, st: os.stat_result) -> Tuple[Optional[bytes], Optional[str], bool, Optional[str]]:
         """Return (data, sha256, truncated, error). Opens without following links; only regular files."""
         try:
-            fd = os.open(abspath, os.O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_BINARY)
-        except OSError as e:
-            return None, None, False, e.strerror
+            fd = open_listed(abspath, st, O_NONBLOCK)
+        except OSError as e:  # includes FileChanged: swapped, replaced by a link or changed since the folder was listed
+            return None, None, False, e.strerror or type(e).__name__
         try:
-            fst = os.fstat(fd)
-            if not stat.S_ISREG(fst.st_mode) or (fst.st_ino, fst.st_dev) != (st.st_ino, st.st_dev):
-                return None, None, False, "file changed while scanning"
             h = hashlib.sha256()
             chunks = []
             read = 0
@@ -1156,9 +1206,7 @@ class Scanner:
         unit = self._unit_for(rel)
         data, sha, trunc, err = self._read(abspath, st)
         if err or data is None:
-            fi = FileInfo(path=rel, size=st.st_size, kind="unreadable", skill=unit.path)
-            res.files.append(fi)
-            self._add(None, "LIM-007", S.MEDIUM, "limits", "A file could not be read", "'%s': %s." % (rel, err or "unknown error"), file=rel)
+            self._unreadable(rel, err or "unknown error", size=st.st_size, unit=unit)
             return
         self._total_bytes += len(data)
         if st.st_nlink > 1:
