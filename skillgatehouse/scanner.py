@@ -1508,7 +1508,7 @@ class Scanner:
             for name, lst in s2.caps.items():
                 for ln, d in lst:
                     self._cap(ctx, name, ln, d)
-        self._combine(ctx)
+        self._combine(ctx, text)
 
     # ----------------------------------------------------------------- embedded code
     def _embedded_js(self, ctx: _FileCtx, code: str, base_line: int, origin: str):
@@ -1585,29 +1585,41 @@ class Scanner:
                 if name == "send":
                     self._cap(ctx, "network", ctx.intents[name][0], d[:80])
 
-    def _combine(self, ctx: _FileCtx):
-        """One file that both reaches for secrets and sends data out is worse than either part."""
-        secret = send = None
-        for f in ctx.findings:
-            if f.rule_id in _COMBO_DONE and f.severity >= S.CRITICAL:
-                return
-            if secret is None and f.severity >= S.HIGH and (f.rule_id.startswith("CRD-") or f.rule_id == "NLI-001"):
-                secret = f
-            if send is None and f.severity >= S.LOW and f.rule_id in _SEND_RULES:
-                send = f
-        if secret is None:
+    def _combine(self, ctx: _FileCtx, text: str = ""):
+        """Reaching for secrets and sending data out is worse than either part, if the two belong together: close to
+        each other (the same function, paragraph or command block), or the secret is stored in a name the sending line
+        uses. Two unrelated places in one large file stay separate findings. In program code the sending side must be
+        code (a request, upload or socket call), not a word in a comment."""
+        if any(f.rule_id in _COMBO_DONE and f.severity >= S.CRITICAL for f in ctx.findings):
             return
-        if send is not None:
-            send_where = "line %s (%s)" % (send.line, send.title.lower())
-        elif "send" in ctx.intents:
+        code = ctx.kind in CODE_KINDS
+        secrets = [f for f in ctx.findings if f.severity >= S.HIGH and (f.rule_id.startswith("CRD-") or f.rule_id == "NLI-001")
+                   and not f.evidence.get("downgraded")]
+        if not secrets:
+            return
+        sends: List[Tuple[int, str]] = [(f.line or 0, "line %s (%s)" % (f.line, f.title.lower())) for f in ctx.findings
+                                        if f.severity >= S.LOW and f.rule_id in _SEND_RULES and not f.evidence.get("downgraded")
+                                        and not (code and f.rule_id in ("INJ-010", "NLI-002"))]
+        if "send" in ctx.intents:
             ln, d = ctx.intents["send"]
-            send_where = "line %s (\"%s\")" % (ln, sanitize(d, 80))
-        else:
-            return
-        self._add(ctx, "EXF-010", S.CRITICAL, "exfiltration", "Reaches for secrets and sends data out in the same file",
-                  "Line %s: %s. %s sends data to a server. Together this is the pattern of credential theft." % (
-                      secret.line, secret.title.lower(), send_where[0].upper() + send_where[1:]),
-                  line=secret.line, snippet=secret.snippet, evidence={"secret_line": secret.line, "send": sanitize(send_where, 200)})
+            sends.append((ln, "line %s (\"%s\")" % (ln, sanitize(d, 80))))
+        lines = text.split("\n") if text else []
+        # An instruction file is one plan the agent follows from top to bottom: there, any two places belong together.
+        whole_file = self._is_instruction_file(ctx.rel, ctx.kind, ctx.role)
+        for secret in secrets:
+            names = _assigned_names(lines[secret.line - 1]) if secret.line and 0 < secret.line <= len(lines) else set()
+            for ln, where in sends:
+                near = whole_file or abs((secret.line or 0) - ln) <= _COMBO_LINES
+                flows = bool(names) and 0 < ln <= len(lines) and any(re.search(r"\b%s\b" % re.escape(nm), lines[ln - 1]) for nm in names)
+                if near or flows:
+                    self._add(ctx, "EXF-010", S.CRITICAL, "exfiltration", "Reaches for secrets and sends data out in the same place",
+                              "Line %s: %s. %s sends data to a server%s. Together this is the pattern of credential theft." % (
+                                  secret.line, secret.title.lower(), where[0].upper() + where[1:],
+                                  " using what was read there" if flows and not near else " in the same instructions" if whole_file else " nearby"),
+                              line=secret.line, snippet=secret.snippet,
+                              evidence={"secret_line": secret.line, "send": sanitize(where, 200),
+                                        "link": "data flow" if flows and not near else "instruction file" if whole_file else "nearby"})
+                    return
 
     def _hit(self, ctx: _FileCtx, h, snippet_text=None):
         rid, sev, cat, title, why, line, detail = h
@@ -2147,6 +2159,15 @@ class Scanner:
             h.update(rel.encode("utf-8", "surrogateescape") + b"\0" + sha.encode() + b"\n")
         res.tree_sha256 = h.hexdigest()
         return res
+
+
+_COMBO_LINES = 12  # "nearby": within this many lines, about one function, paragraph or command block
+_ASSIGN_RE = re.compile(r"(?:^|[;{(,]\s*)(?:(?:let|const|var|val|my|local|auto|final|export|set)\s+(?:mut\s+)?)?\$?([A-Za-z_][A-Za-z0-9_]{0,40})\s*(?::\s*[^=;\n]{1,60})?=(?!=)")
+
+
+def _assigned_names(line: str) -> Set[str]:
+    """Names a line assigns to (key = read(...), let token = ..., TOKEN=$(cat ...)), for a simple data-flow link."""
+    return {m.group(1) for m in _ASSIGN_RE.finditer(line)} - {"if", "for", "while", "return"}
 
 
 _COMMENT_MARKS_RE = re.compile(r"(?m)^([ \t]*)(?://[/!]?|/\*+!?|\*+/?|\*/)")
