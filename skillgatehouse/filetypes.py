@@ -114,6 +114,10 @@ CODE_KINDS_BY_EXT = {
     ".toml": "toml",
     ".html": "html", ".htm": "html", ".xhtml": "html", ".svg": "svg",
     ".rb": "ruby", ".pl": "perl", ".php": "php", ".lua": "lua",
+    # Compiled languages: their comments and strings are told apart, so prose rules do not read code as text.
+    ".rs": "rust", ".go": "go", ".java": "java", ".kt": "kotlin", ".kts": "kotlin", ".swift": "swift",
+    ".c": "c", ".h": "c", ".cc": "cpp", ".cpp": "cpp", ".cxx": "cpp", ".hpp": "cpp", ".hh": "cpp", ".hxx": "cpp",
+    ".cs": "csharp",
 }
 
 SPECIAL_NAMES = {

@@ -188,12 +188,137 @@ def _blank(out: List[str], start: int, end: int):
             out[k] = " "
 
 
+# Compiled languages with C-style comments. Rust, Swift and Kotlin nest block comments.
+C_FAMILY_KINDS = frozenset({"rust", "go", "java", "kotlin", "swift", "c", "cpp", "csharp"})
+_NESTED_BLOCKS = frozenset({"rust", "swift", "kotlin"})
+_RUST_RAW = re.compile(r'(?:b|c)?r(#{0,32})"')
+_RUST_CHAR = re.compile(r"'(?:[^\\'\n]|\\(?:u\{[0-9a-fA-F]{1,6}\}|x[0-9a-fA-F]{2}|[^\n]))'")
+_CPP_RAW = re.compile(r'(?:u8|[uUL])?R"([^()\\\s"]{0,16})\(')
+_SWIFT_RAW = re.compile(r'(#{1,32})("""|")')
+_CSHARP_RAW = re.compile(r'[$]*("{3,})')
+
+
+def _ident_char(c: str) -> bool:
+    return c.isalnum() or c == "_"
+
+
+def c_family_comments(text: str, kind: str) -> List[Tuple[int, int]]:
+    """(start, end) of every comment in Rust, Go, Java, Kotlin, Swift, C, C++ or C# source.
+
+    Strings are skipped with the rules of each language (raw and multi-line strings, C# verbatim strings, character
+    literals versus Rust lifetimes), so a comment marker inside a string is no comment and a quote inside a comment
+    starts no string. Unterminated strings and comments run to the end of the line or of the file, as a compiler
+    would treat them, so text can never be both code and comment."""
+    spans: List[Tuple[int, int]] = []
+    n = len(text)
+    i = 0
+    nested = kind in _NESTED_BLOCKS
+    while i < n:
+        c = text[i]
+        if c == "/" and i + 1 < n:
+            nxt = text[i + 1]
+            if nxt == "/":
+                j = text.find("\n", i)
+                j = n if j == -1 else j
+                spans.append((i, j))
+                i = j
+                continue
+            if nxt == "*":
+                depth, j = 1, i + 2
+                while j < n and depth:
+                    if text.startswith("*/", j):
+                        depth -= 1
+                        j += 2
+                    elif nested and text.startswith("/*", j):
+                        depth += 1
+                        j += 2
+                    else:
+                        j += 1
+                spans.append((i, j))
+                i = j
+                continue
+        prev = text[i - 1] if i else ""
+        if kind == "rust" and c in "bcr" and not _ident_char(prev):
+            m = _RUST_RAW.match(text, i)
+            if m:
+                end = text.find('"' + m.group(1), m.end())
+                i = n if end == -1 else end + 1 + len(m.group(1))
+                continue
+        if kind == "cpp" and c in "uULR" and not _ident_char(prev):
+            m = _CPP_RAW.match(text, i)
+            if m:
+                end = text.find(")" + m.group(1) + '"', m.end())
+                i = n if end == -1 else end + 2 + len(m.group(1))
+                continue
+        if kind == "swift" and c == "#":
+            m = _SWIFT_RAW.match(text, i)
+            if m:
+                end = text.find(m.group(2) + m.group(1), m.end())
+                i = n if end == -1 else end + len(m.group(2)) + len(m.group(1))
+                continue
+        if kind == "csharp" and c in '$"':
+            m = _CSHARP_RAW.match(text, i)
+            if m:
+                q = m.group(1)
+                end = text.find(q, m.end())
+                i = n if end == -1 else end + len(q)
+                continue
+        if kind == "csharp" and c in "@$" and (text.startswith('@"', i) or text.startswith('$@"', i) or text.startswith('@$"', i)):
+            j = text.index('"', i) + 1
+            while j < n:
+                if text[j] == '"':
+                    if text.startswith('""', j):
+                        j += 2
+                        continue
+                    break
+                j += 1
+            i = j + 1
+            continue
+        if c == '"' and text.startswith('"""', i) and kind in ("java", "kotlin", "swift"):
+            end = text.find('"""', i + 3)
+            i = n if end == -1 else end + 3
+            continue
+        if c == "`" and kind == "go":
+            end = text.find("`", i + 1)
+            i = n if end == -1 else end + 1
+            continue
+        if c == '"' or (c == "'" and kind not in ("swift", "rust")):
+            if c == "'" and kind == "cpp" and _ident_char(prev):  # digit separator: 1'000'000
+                i += 1
+                continue
+            j = i + 1
+            while j < n and text[j] != c and text[j] != "\n":
+                j += 2 if text[j] == "\\" else 1
+            i = j + 1
+            continue
+        if c == "'" and kind == "rust":
+            m = _RUST_CHAR.match(text, i)
+            i = m.end() if m else i + 1  # otherwise a lifetime ('a) or a loop label
+            continue
+        i += 1
+    return spans
+
+
+def blank_spans(text: str, spans: List[Tuple[int, int]], keep: bool = False) -> str:
+    """Blank the spans (keep=False) or everything except the spans (keep=True); newlines stay, so offsets and line
+    numbers do not change."""
+    out = list(text) if not keep else [ch if ch == "\n" else " " for ch in text]
+    for a, b in spans:
+        if keep:
+            out[a:b] = text[a:b]
+        else:
+            _blank(out, a, b)
+    return "".join(out)
+
+
 def strip_comments(text: str, kind: str) -> str:
     """Blank out comments (keeping line numbers and offsets) so code rules do not fire on explanations.
 
     Best effort: string state resets at each newline for single-line quotes, so an odd
     quote can only affect the rest of its own line.
     """
+    if kind in C_FAMILY_KINDS:
+        return blank_spans(text, c_family_comments(text, kind))
     if kind not in HASH_COMMENT_KINDS and kind not in SLASH_COMMENT_KINDS:
         return text
     out = list(text)

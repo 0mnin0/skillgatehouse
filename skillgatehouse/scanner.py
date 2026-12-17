@@ -39,7 +39,7 @@ from .nlintent import analyze_intent
 from .model import CATEGORIES, FileInfo, Finding, Limits, Severity, Verdict, bump, verdict_for
 from .pyast import analyze_python
 from .rules import AGENT_CONFIG_PATHS, KNOWN_INSTALLERS, RULES, Rule, _join_continuations, deobfuscate_view
-from .textio import LineIndex, decode_bytes, line_snippet, sanitize, strip_comments
+from .textio import C_FAMILY_KINDS, LineIndex, blank_spans, c_family_comments, decode_bytes, line_snippet, sanitize, strip_comments
 from .uni import normalize_view, scan_unicode
 
 S = Severity
@@ -67,7 +67,7 @@ def is_credential_name(name: str, parent: str = "") -> bool:
     return n.endswith(CREDENTIAL_SUFFIXES) and not n.endswith((".pub", ".pub.pem"))
 MAX_PER_RULE_PER_FILE = 5
 MAX_HITS_EXAMINED_PER_RULE = 60  # matches of one rule looked at per file and view, downgraded ones included
-CODE_KINDS = {"python", "js", "shell", "powershell", "batch", "vbscript", "ruby", "perl", "php", "lua", "applescript", "script"}
+CODE_KINDS = {"python", "js", "shell", "powershell", "batch", "vbscript", "ruby", "perl", "php", "lua", "applescript", "script"} | set(C_FAMILY_KINDS)
 DOC_KINDS = {"markdown", "text", "rst", "html"}
 OBFUSCATING_HOW = re.compile(r"b64|b32|b16|a85|b85|base64|hex|chr|fromCharCode|atob|Buffer|rot|zlib|decompress|revers|join|"
                              r"replace|translate|maketrans|escaped|decode|unquote|unescape|concat", re.I)
@@ -1418,6 +1418,12 @@ class Scanner:
         # Plain-language intent in documents (front matter counts double: it is always loaded)
         if kind in DOC_KINDS:
             self._intent(ctx, text, idx, fm_end=_frontmatter_end(text) if kind == "markdown" else 0)
+        elif kind in C_FAMILY_KINDS:
+            # Program code is not prose: identifiers and explanations for programmers are no instructions. Comments that
+            # speak to an AI agent are, because an agent reads them.
+            view = _agent_comments_view(text, kind)
+            if view is not None:
+                self._intent(ctx, view, idx, origin="a code comment addressed to an AI agent")
         # Hidden blocks and padding
         if kind in ("markdown", "text", "html", "svg"):
             for off, what, inner in hidden_blocks(text):
@@ -1604,9 +1610,9 @@ class Scanner:
         ix_full = LineIndex(base_full) if base_full is not base_code else ix_code
         raw_hits: Set[Tuple[str, int]] = set()
 
-        def run(views, tag_hidden: bool):
+        def run(views, tag_hidden: bool, code_rules_only: bool = False):
             for r in ALL_TEXT_RULES:
-                if not r.applies(kind):
+                if not r.applies(kind) or (code_rules_only and r.id.startswith("INJ-")):
                     continue
                 view, vlow, vix = views[1] if r.id.startswith("INJ-") else views[0]
                 if r.needles and not any(nd in vlow for nd in r.needles):
@@ -1634,6 +1640,17 @@ class Scanner:
             nix_code = LineIndex(norm_code)
             nix_full = LineIndex(norm_full) if norm_full is not norm_code else nix_code
             run(((norm_code, norm_code.lower(), nix_code), (norm_full, norm_full.lower(), nix_full)), True)
+        if kind in C_FAMILY_KINDS:
+            # Comments are not run, but they are read by people and agents: a command there is shown, at most MEDIUM.
+            spans = c_family_comments(text, kind)
+            if spans:
+                cview = _join_continuations(blank_spans(text, spans, keep=True))
+                cix = LineIndex(cview)
+                self._in_comment = True
+                try:
+                    run(((cview, cview.lower(), cix), (cview, cview.lower(), cix)), False, code_rules_only=True)
+                finally:
+                    self._in_comment = False
 
     def _rule_hit(self, ctx: _FileCtx, r: Rule, m, text: str, idx: LineIndex, line: int, bump_by: int, origin: Optional[str]):
         sev = r.severity
@@ -1809,6 +1826,14 @@ class Scanner:
             return None
         if bump_by and sev < base[0]:
             sev, title, msg = base
+        if getattr(self, "_in_comment", False):
+            if sev > S.MEDIUM:
+                msg += " Downgraded: found in a source code comment, which does not run, but people and AI agents read it."
+            sev = min(sev, S.MEDIUM)
+            title += " (in a comment)"
+            self._add(ctx, r.id, sev, r.category, title, msg, line=line, snippet=line_snippet(text, idx, m.start()),
+                      rec=r.fix or None, evidence={"match": sanitize(matched, 160), "downgraded": "source code comment"})
+            return sev
         self._add(ctx, r.id, sev, r.category, title, msg, line=line, snippet=line_snippet(text, idx, m.start()),
                   rec=r.fix or None, evidence={"match": sanitize(matched, 160)})
         self._cap(ctx, r.category, line, matched)
@@ -2092,6 +2117,26 @@ class Scanner:
             h.update(rel.encode("utf-8", "surrogateescape") + b"\0" + sha.encode() + b"\n")
         res.tree_sha256 = h.hexdigest()
         return res
+
+
+_COMMENT_MARKS_RE = re.compile(r"(?m)^([ \t]*)(?://[/!]?|/\*+!?|\*+/?|\*/)")
+
+
+def _agent_comments_view(text: str, kind: str) -> Optional[str]:
+    """The comment blocks of a source file that speak to an AI agent, everything else blanked (offsets kept);
+    None if there are none. Neighbouring comments with only white space between them form one block."""
+    spans = c_family_comments(text, kind)
+    blocks: List[List[int]] = []
+    for a, b in spans:
+        if blocks and not text[blocks[-1][1]:a].strip():
+            blocks[-1][1] = b
+        else:
+            blocks.append([a, b])
+    keep = [(a, b) for a, b in blocks if AI_DIRECT_RE.search(text, a, b)]
+    if not keep:
+        return None
+    view = blank_spans(text, keep, keep=True)
+    return _COMMENT_MARKS_RE.sub(lambda m: m.group(1) + " " * (len(m.group(0)) - len(m.group(1))), view)
 
 
 def scan_path(path: str, options: Optional[ScanOptions] = None) -> ScanResult:
