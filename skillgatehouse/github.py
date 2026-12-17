@@ -68,6 +68,16 @@ def git_blob_sha1(data: bytes) -> str:
     return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()  # nosec - git object id, not for security
 
 
+def blob_ids(data: bytes) -> Tuple[str, ...]:
+    """The Git blob ids a local file can stand for: its bytes as they are, and for text with CRLF line endings also
+    the LF version. Git for Windows checks text out with CRLF but stores it with LF, so without the second id every
+    official skill cloned on Windows would look like a modified copy. Only line endings are normalised."""
+    raw = git_blob_sha1(data)
+    if b"\r\n" in data and b"\0" not in data[:8192]:
+        return (raw, git_blob_sha1(data.replace(b"\r\n", b"\n")))
+    return (raw,)
+
+
 def check_name(s: str) -> str:
     if not _NAME_RE.fullmatch(s or "") or ".." in s:
         raise GitHubError("invalid GitHub name: %r" % s)

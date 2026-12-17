@@ -299,12 +299,12 @@ def _coverage_block(res: ScanResult, args, installed_files: Optional[List[str]] 
 
 
 def _provenance(res: ScanResult, pkg_root: str, name: Optional[str], origin_repo: Optional[str]) -> Optional[Dict[str, Any]]:
-    from .github import git_blob_sha1
+    from .github import blob_ids
     files, _ = walk_files(pkg_root)
     blobs = {}
     for rel in files:
         with open(os.path.join(pkg_root, *rel.split("/")), "rb") as fh:
-            blobs[rel] = git_blob_sha1(fh.read())
+            blobs[rel] = blob_ids(fh.read())
     fnd, k = compare_with_known(name, blobs, origin_repo, ".", load_known())
     for f in fnd:
         if not any(x.rule_id == f.rule_id for x in res.findings):

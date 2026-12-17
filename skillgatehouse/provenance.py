@@ -17,7 +17,7 @@ import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from .agentcfg import _lev
-from .github import GitHub, GitHubError, Source, git_blob_sha1, parse_source
+from .github import GitHub, GitHubError, Source, blob_ids, parse_source
 from .ioc import load_db
 from .lockfile import walk_files
 from .manifest import COPY_WORDS_RE, parse_frontmatter
@@ -44,10 +44,12 @@ def _is_code(p: str) -> bool:
 
 def compare_with_known(name: Optional[str], files: Dict[str, str], origin_repo: Optional[str], unit_path: str,
                        known: Optional[List[Dict[str, Any]]] = None) -> Tuple[List[Finding], Optional[Dict[str, Any]]]:
-    """files: relative path -> git blob sha1. Returns findings and the matched known skill (if any)."""
+    """files: relative path -> git blob sha1, or a tuple of the ids the file can stand for (see github.blob_ids).
+    Returns findings and the matched known skill (if any)."""
     known = known if known is not None else load_known()
     out: List[Finding] = []
-    shas = set(files.values())
+    files = {p: ((v,) if isinstance(v, str) else tuple(v)) for p, v in files.items()}
+    shas = {s for v in files.values() for s in v}
     best, best_score = None, 0.0
     for k in known:
         kf = k["files"]
@@ -73,7 +75,7 @@ def compare_with_known(name: Optional[str], files: Dict[str, str], origin_repo: 
     if origin_repo and origin_repo.lower() == k["repo"].lower():
         return out, k
     kf = k["files"]
-    changed = sorted(p for p, s in files.items() if p in kf and kf[p] != s)
+    changed = sorted(p for p, s in files.items() if p in kf and kf[p] not in s)
     added = sorted(p for p in files if p not in kf)
     removed = sorted(p for p in kf if p not in files)
     copy_name = bool(name and COPY_WORDS_RE.search(name))
@@ -131,7 +133,7 @@ def local_units(root: str) -> List[Tuple[str, Optional[str], Dict[str, str]]]:
             if os.path.getsize(p) > 64 * 1024 * 1024:
                 continue
             with open(p, "rb") as fh:
-                units[owner][rel] = git_blob_sha1(fh.read())
+                units[owner][rel] = blob_ids(fh.read())
         except OSError:
             continue
     return [(d, names[d], units[d]) for d in sorted(units)]
@@ -255,10 +257,10 @@ def diff_with_original(path: str, original: str) -> List[Finding]:
 
     def blob(root, rel):
         with open(os.path.join(root, *rel.split("/")), "rb") as fh:
-            return git_blob_sha1(fh.read())
+            return set(blob_ids(fh.read()))
     fa = {r: blob(path, r) for r in a}
     fb = {r: blob(original, r) for r in b}
-    changed = sorted(r for r in fa if r in fb and fa[r] != fb[r])
+    changed = sorted(r for r in fa if r in fb and not fa[r] & fb[r])
     added = sorted(r for r in fa if r not in fb)
     removed = sorted(r for r in fb if r not in fa)
     if not (changed or added or removed):

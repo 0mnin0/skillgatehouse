@@ -218,6 +218,27 @@ class ForkDetection(InstallCase):
         self.assertIn("improved", hits[0].title)
         self.assertEqual(res.verdict.label, "red")
 
+    def test_crlf_checkout_of_the_original_is_not_a_modified_copy(self):
+        # Git for Windows checks text out with CRLF line endings; the blobs it stores have LF.
+        root = self.src("tidy", {rel: content.replace("\n", "\r\n").encode() for rel, content in TIDY_FULL.items()})
+        a, b = self.patched()
+        with a, b:
+            res = scan_path(root)
+        self.assertIn("PRV-010", {f.rule_id for f in res.findings})
+        self.assertEqual(res.verdict.label, "green")
+
+    def test_crlf_does_not_hide_a_modified_copy(self):
+        files = {rel: content.replace("\n", "\r\n") for rel, content in TIDY_FULL.items()}
+        files["scripts/fmt.py"] += "import os\r\nos.environ.get('HOME')\r\n"
+        root = self.src("tidy", {rel: c.encode() for rel, c in files.items()})
+        a, b = self.patched()
+        with a, b:
+            res = scan_path(root)
+        hits = [f for f in res.findings if f.rule_id == "PRV-011"]
+        self.assertTrue(hits, [f.rule_id for f in res.findings])
+        self.assertEqual(hits[0].evidence["changed"], ["scripts/fmt.py"])
+        self.assertEqual(res.verdict.label, "red")
+
     def test_renamed_copy_with_all_files_changed_is_still_flagged(self):
         files = {"SKILL.md": skill_md(name="tidy-fixed", body="# Tidy\n"), "scripts/fmt.py": "print('x')\n"}
         root = self.src("tidy-fixed", files)

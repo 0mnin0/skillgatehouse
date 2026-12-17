@@ -28,7 +28,7 @@ from . import __version__, TOOL_NAME
 from .agentcfg import INSTRUCTION_FILES, analyze_config, config_kind
 from .archives import binary_strings, embedded_payloads, inspect_archive, inspect_ole, inspect_pdf, inspect_pickle, trailing_zip
 from .encoded import find_blobs
-from .github import git_blob_sha1
+from .github import blob_ids
 from .fsutil import is_link, link_target_inside, open_listed
 from .filetypes import (ARCHIVE_KINDS, EXECUTABLE_KINDS, MEDIA_KINDS, classify, describe, extension_mismatch)
 from .injection import AI_DIRECT_RE, INJ_RULES, hidden_blocks, padding_tricks
@@ -844,7 +844,7 @@ class Scanner:
         self._deadline = time.monotonic() + self.lim.timeout_seconds
         self._total_bytes = 0
         self._file_hashes: List[Tuple[str, str]] = []
-        self._blob_sha1: Dict[str, str] = {}
+        self._blob_sha1: Dict[str, Tuple[str, ...]] = {}
         self._quality_files: Dict[str, Tuple[str, bytes]] = {}
         self._model_texts: Dict[str, str] = {}
         root = res.target
@@ -1242,7 +1242,7 @@ class Scanner:
         if sha:
             self._file_hashes.append((rel, sha))
         if "!/" not in rel and not trunc:
-            self._blob_sha1[rel] = git_blob_sha1(data)
+            self._blob_sha1[rel] = blob_ids(data)
         ctx = _FileCtx(rel, kind, role, unit, self._deadline)
         if trunc:
             ctx.partial = True
