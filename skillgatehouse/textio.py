@@ -202,7 +202,27 @@ def _ident_char(c: str) -> bool:
     return c.isalnum() or c == "_"
 
 
+# Where a token can start: comment markers, quotes, and the prefixes of raw and verbatim strings.
+_C_TOKEN_START = {
+    "rust": re.compile(r"/[/*]|[\"']|(?<![\w])(?:[bc]?r#*\"|b')"),
+    "cpp": re.compile(r"/[/*]|[\"']|(?<![\w])(?:u8|[uUL])?R\""),
+    "csharp": re.compile(r"/[/*]|[\"']|[@$]+\""),
+    "swift": re.compile(r"/[/*]|\"|#+\""),
+    "go": re.compile(r"/[/*]|[\"'`]"),
+}
+_C_TOKEN_DEFAULT = re.compile(r"/[/*]|[\"']")
+_span_cache: List = [None, None, None]  # (text, kind, result): the scanner asks several times for the same file
+
+
 def c_family_spans(text: str, kind: str) -> Tuple[List[Tuple[int, int]], List[Tuple[int, int]]]:
+    if _span_cache[0] is text and _span_cache[1] == kind:
+        return _span_cache[2]
+    result = _c_family_spans(text, kind)
+    _span_cache[:] = [text, kind, result]
+    return result
+
+
+def _c_family_spans(text: str, kind: str) -> Tuple[List[Tuple[int, int]], List[Tuple[int, int]]]:
     """(start, end) of every comment in Rust, Go, Java, Kotlin, Swift, C, C++ or C# source.
 
     Strings are skipped with the rules of each language (raw and multi-line strings, C# verbatim strings, character
@@ -214,7 +234,12 @@ def c_family_spans(text: str, kind: str) -> Tuple[List[Tuple[int, int]], List[Tu
     n = len(text)
     i = 0
     nested = kind in _NESTED_BLOCKS
+    start_re = _C_TOKEN_START.get(kind, _C_TOKEN_DEFAULT)
     while i < n:
+        m0 = start_re.search(text, i)
+        if m0 is None:
+            break
+        i = m0.start()
         c = text[i]
         if c == "/" and i + 1 < n:
             nxt = text[i + 1]

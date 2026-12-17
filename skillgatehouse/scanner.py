@@ -1668,8 +1668,9 @@ class Scanner:
         agent reads comments too. Joining backslash-continued lines is not treated as hiding.
         """
         code = strip_comments(text, kind) if kind in CODE_KINDS or kind in ("yaml", "toml") else text
+        full_src = text
         base_code = _join_continuations(code)
-        base_full = _join_continuations(text) if code is not text else base_code
+        base_full = _join_continuations(full_src) if code is not text else base_code
         ix_code = LineIndex(base_code) if base_code is not text else idx
         ix_full = LineIndex(base_full) if base_full is not base_code else ix_code
         raw_hits: Set[Tuple[str, int]] = set()
@@ -1699,7 +1700,7 @@ class Scanner:
 
         run(((base_code, base_code.lower(), ix_code), (base_full, base_full.lower(), ix_full)), False)
         norm_code = _changed_lines(base_code, deobfuscate_view(normalize_view(code), kind))
-        norm_full = _changed_lines(base_full, deobfuscate_view(normalize_view(text), kind)) if code is not text else norm_code
+        norm_full = _changed_lines(base_full, deobfuscate_view(normalize_view(full_src), kind)) if code is not text else norm_code
         if norm_code.strip() or norm_full.strip():
             nix_code = LineIndex(norm_code)
             nix_full = LineIndex(norm_full) if norm_full is not norm_code else nix_code
@@ -1708,7 +1709,8 @@ class Scanner:
             # Comments are not run, but they are read by people and agents: a command there is shown, at most MEDIUM.
             spans = c_family_comments(text, kind)
             if spans:
-                cview = _join_continuations(blank_spans(text, spans, keep=True))
+                # Only the comment text, line by line: line numbers stay, the rules read a fraction of the file.
+                cview = "\n".join(ln.strip() for ln in blank_spans(text, spans, keep=True).split("\n"))
                 cix = LineIndex(cview)
                 self._in_comment = True
                 try:
@@ -2340,6 +2342,22 @@ def _rust_test_ranges(text: str) -> List[Tuple[int, int]]:
             i += 1
         out.append((m.start(), i))
     return out
+
+
+def _text_lines_view(text: str, kind: str) -> str:
+    """The lines of a source file that hold a comment or a string literal, whole; other lines empty (line numbers kept)."""
+    comments, strings = c_family_spans(text, kind)
+    if not comments and not strings:
+        return "\n" * text.count("\n")
+    starts = [0] + [i + 1 for i, ch in enumerate(text) if ch == "\n"]
+    import bisect
+    keep = bytearray(len(starts))
+    for a, b in comments + strings:
+        la = bisect.bisect_right(starts, a) - 1
+        lb = bisect.bisect_right(starts, max(a, b - 1)) - 1
+        keep[la:lb + 1] = b"\x01" * (lb - la + 1)
+    lines = text.split("\n")
+    return "\n".join(ln if keep[i] else "" for i, ln in enumerate(lines))
 
 
 _COMBO_LINES = 12  # "nearby": within this many lines, about one function, paragraph or command block
