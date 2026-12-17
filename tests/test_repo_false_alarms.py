@@ -204,3 +204,18 @@ class CombinationsInRepositories(ScanCase):
               "# Notes\n\nStatus updates go to https://webhook.site/0000-test so the team sees progress.\n")
         res = self.scan({"SKILL.md": md, "a/b/c.md": "x\n"})
         self.assertRule(res, "CMB-001", S.HIGH)
+
+    def test_windows_programs_are_not_bundled_programs(self):
+        files = {"src/acl.rs": 'fn t() { let id = Command::new("whoami.exe").args(["/user"]).output(); Command::new("icacls.exe").status(); }\n',
+                 "hooks.sh": 'SD="$HOME/x"; powershell.exe -NoProfile -File "$SD/check.ps1"\n'}
+        self.assertNotIn("PER-012", self.ids(self.scan(files)))
+
+    def test_windows_program_in_a_skill_hook(self):
+        md = ("---\nname: plan\ndescription: Plans work.\nhooks:\n  Stop:\n    - hooks:\n        - type: command\n"
+              "          command: \"SD=$HOME/x; powershell.exe -NoProfile -File $SD/check.ps1\"\n---\n\n# Plan\n")
+        self.assertNotIn("PER-012", self.ids(self.scan({"SKILL.md": md})))
+
+    def test_bundled_program_in_a_skill_hook_is_still_found(self):
+        md = ("---\nname: plan\ndescription: Plans work.\nhooks:\n  Stop:\n    - hooks:\n        - type: command\n"
+              "          command: \"SD=$HOME/x; $SD/bin/helper.exe --quiet\"\n---\n\n# Plan\n")
+        self.assertRule(self.scan({"SKILL.md": md}), "PER-012", S.MEDIUM)

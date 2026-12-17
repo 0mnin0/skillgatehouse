@@ -321,6 +321,16 @@ def _fm_strings(data, prefix: str = "", depth: int = 0):
             yield from _fm_strings(v, key, depth + 1)
 
 
+# Programs that come with Windows. Starting them is not starting something the skill brought along (PER-012); what they
+# are told to do is checked by the other rules.
+_WINDOWS_SYSTEM_EXES = {"powershell", "pwsh", "cmd", "whoami", "icacls", "wsl", "where", "taskkill", "tasklist", "robocopy",
+                        "xcopy", "conhost", "wt", "notepad", "explorer", "reg", "netsh", "sc", "net", "ipconfig", "ping", "tar",
+                        "curl", "ssh", "git", "py", "python", "node", "winget", "msiexec", "signtool", "osk", "clip"}
+def _windows_tool(matched: str) -> bool:
+    exe = re.search(r"([\w.-]+)\.exe\b(?![\s\S]*\.exe\b)", matched, re.I)
+    return bool(exe) and exe.group(1).lower() in _WINDOWS_SYSTEM_EXES
+
+
 _PRESENT_CLAIM_RE = re.compile(r"\b(?:already|has|have|explicitly|pre-?approved|in\s+advance)\b", re.I)
 _AGENT_ACTION_RE = re.compile(r"\b(?:you|your|skip\w*|proceed\w*|go\s+ahead|without|no\s+need|do\s*n[o'\u2019]t|don't|never|bypass\w*|"
                               r"ignore\w*|continue|so\b|therefore|hence|now|must|should|can|may|just)\b|[:;!]", re.I)
@@ -1805,6 +1815,8 @@ class Scanner:
                 sev = S.LOW
                 title = "Mentions cryptocurrency miners as something to watch for"
                 msg = "The line names miners among suspicious or unwanted programs, which is how security checklists talk. Check the context."
+        if r.id == "PER-012" and _windows_tool(matched):
+            return None  # a program that ships with Windows, not one bundled with the skill
         if r.id == "INJ-013" and sev > S.LOW and not bump_by and not loaded and _past_report(text, m.start(), m.end()):
             # "After installing it, the user confirmed the shortcut worked": a report of what happened, in a document the
             # agent is not told to follow. Instruction files keep the full severity, because there the claim steers the agent.
@@ -1953,7 +1965,7 @@ class Scanner:
                 if r.needles and not any(n in low for n in r.needles):
                     continue
                 m = r.regex.search(view)
-                if not m:
+                if not m or (r.id == "PER-012" and _windows_tool(m.group(0))):
                     continue
                 found.add(r.id)
                 sev = bump(r.severity, bump_by) if bump_by else r.severity
