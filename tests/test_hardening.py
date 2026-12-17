@@ -319,9 +319,7 @@ class Availability(ScanCase):
     def test_per_file_time_limit_is_enforced(self):
         from skillgatehouse.model import Limits
         from skillgatehouse.scanner import ScanOptions
-        import signal
-        if not hasattr(signal, "setitimer"):
-            self.skipTest("hard timer needs SIGALRM")
+        # Unix: a timer signal. Windows: the probe process (no SIGALRM there).
         lim = Limits()
         lim.per_file_seconds = 0.05
         res = self.scan({"SKILL.md": skill_md(), "notes.md": "Lorem ipsum dolor sit amet. " * 60000},

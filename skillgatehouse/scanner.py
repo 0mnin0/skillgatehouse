@@ -696,6 +696,9 @@ class ScanOptions:
     # Optional second opinion (secondopinion.py): folder with the pinned local prompt-injection model. Off by default;
     # its finding is capped at MEDIUM, so it can never make a result RED on its own.
     second_opinion: Optional[str] = None
+    # Hard per-file time limit: "auto" uses a timer signal where Python offers one (main thread on Unix) and a probe
+    # process elsewhere (Windows); "process" always uses the probe process; "off" keeps only the checks between files.
+    hard_limit: str = "auto"
 
 
 @dataclass
@@ -825,8 +828,8 @@ class _Timeout(BaseException):
 class _Watchdog:
     """Hard per-file time limit (Unix main thread: SIGALRM). Elsewhere only the cooperative deadline checks apply."""
 
-    def __init__(self):
-        self.on = hasattr(signal, "setitimer") and threading.current_thread() is threading.main_thread()
+    def __init__(self, enabled: bool = True):
+        self.on = enabled and hasattr(signal, "setitimer") and threading.current_thread() is threading.main_thread()
         self.prev = None
         self.armed = False
 
@@ -869,22 +872,7 @@ class Scanner:
     # ================================================================= public
     def scan(self, target: str) -> ScanResult:
         res = ScanResult(target=os.path.abspath(target), started=time.time())
-        res.ioc_sources = [os.path.basename(s) for s in self.iocs.sources]
-        res.ioc_count = self.iocs.size
-        for e in self.iocs.errors:
-            res.errors.append("IoC file: " + e)
-        self._res = res
-        self._units = []  # set after the walk; findings added while walking are attributed then
-        self._deadline = time.monotonic() + self.lim.timeout_seconds
-        self._total_bytes = 0
-        self._file_hashes: List[Tuple[str, str]] = []
-        self._blob_sha1: Dict[str, Tuple[str, ...]] = {}
-        self._quality_files: Dict[str, Tuple[str, bytes]] = {}
-        self._model_texts: Dict[str, str] = {}
-        self._build_refs: Set[str] = set()
-        self._cargo_dirs: Set[str] = set()
-        self._ref_texts: List[str] = []  # instruction files, install hooks and build settings: files named there are never test-only
-        self._test_ranges: Dict[str, List[Tuple[int, int]]] = {}
+        self._init_state(res)
         root = res.target
         try:
             st = os.lstat(root)
@@ -905,6 +893,61 @@ class Scanner:
         else:
             self._add_global("FS-001", S.MEDIUM, "evasion", "Target is not a regular file or folder", "Device files and pipes are not scanned.")
             return self._finish(res)
+        self._prepare(entries)
+        mode = self._hard_limit_mode()
+        probe = None
+        if mode == "process" and entries:
+            try:
+                from .probe import Probe
+                probe = Probe(self.opt, root, entries, self.lim.per_file_seconds)
+            except Exception as e:  # no way to start a process here (embedded Python, restricted host): go on without it
+                res.errors.append("hard per-file time limit unavailable (%s); only the checks between files apply" % type(e).__name__)
+        try:
+            self._scan_entries(entries, probe)
+        finally:
+            if probe is not None:
+                probe.close()
+        if res.partial:
+            done = {fi.path for fi in res.files}
+            res.skipped = sum(1 for _, rel, _ in entries if rel not in done)
+        if time.monotonic() > self._deadline:
+            self._time_limit()
+        if self.opt.quality:
+            from .quality import run as run_quality
+            res.quality = run_quality(self._quality_files, semgrep=self.opt.semgrep)
+        if self.opt.second_opinion:
+            self._second_opinion(res)
+        return self._finish(res)
+
+    def _hard_limit_mode(self) -> str:
+        """'signal' (timer in the main thread on Unix), 'process' (probe process) or 'off' (checks between files only)."""
+        if self.opt.hard_limit in ("process", "off"):
+            return self.opt.hard_limit
+        if hasattr(signal, "setitimer") and threading.current_thread() is threading.main_thread():
+            return "signal"
+        return "process"
+
+    def _init_state(self, res: ScanResult):
+        res.ioc_sources = [os.path.basename(s) for s in self.iocs.sources]
+        res.ioc_count = self.iocs.size
+        for e in self.iocs.errors:
+            res.errors.append("IoC file: " + e)
+        self._res = res
+        self._units = []  # set after the walk; findings added while walking are attributed then
+        self._deadline = time.monotonic() + self.lim.timeout_seconds
+        self._total_bytes = 0
+        self._file_hashes: List[Tuple[str, str]] = []
+        self._blob_sha1: Dict[str, Tuple[str, ...]] = {}
+        self._quality_files: Dict[str, Tuple[str, bytes]] = {}
+        self._model_texts: Dict[str, str] = {}
+        self._build_refs: Set[str] = set()
+        self._cargo_dirs: Set[str] = set()
+        self._ref_texts: List[str] = []  # instruction files, install hooks and build settings: files named there are never test-only
+        self._test_ranges: Dict[str, List[Tuple[int, int]]] = {}
+
+    def _prepare(self, entries):
+        """After the walk: skill units, attribution of findings made while walking, per-repository facts."""
+        res = self._res
         self._units = self._find_units(entries)
         res.skills = self._units
         self._cargo_dirs = {posixpath.dirname(rel) for _, rel, _ in entries if posixpath.basename(rel) == "Cargo.toml"}
@@ -923,13 +966,29 @@ class Scanner:
         for fi in res.files:
             if fi.skill is None:
                 fi.skill = self._unit_for(fi.path).path
-        with _Watchdog() as wd:
+
+    def _scan_entries(self, entries, probe=None):
+        res = self._res
+        with _Watchdog(enabled=probe is None and self._hard_limit_mode() == "signal") as wd:
             try:
-                for abspath, rel, st in entries:
+                for i, (abspath, rel, st) in enumerate(entries):
                     now = time.monotonic()
                     if now > self._deadline:
                         self._time_limit()
                         break
+                    if probe is not None:
+                        verdict = probe.check(i, self._deadline)
+                        if verdict == "deadline":
+                            self._time_limit()
+                            break
+                        if verdict == "unavailable":
+                            res.errors.append("hard per-file time limit unavailable (the probe process did not start); "
+                                              "only the checks between files apply")
+                            probe = None
+                        elif verdict in ("timeout", "crashed"):
+                            self._file_failed(rel, None if verdict == "timeout" else RuntimeError("analysis process ended"))
+                            self._not_analysed(rel, st)
+                            continue
                     if self._total_bytes > self.lim.max_total_bytes:
                         res.partial = True
                         self._add_global("LIM-008", S.HIGH, "limits", "Too much data to check",
@@ -942,9 +1001,11 @@ class Scanner:
                     except _Timeout:
                         wd.disarm()
                         self._file_failed(rel, None)
+                        self._not_analysed(rel, st)
                     except Exception as e:  # one malformed file must not abort the scan or hide the others
                         wd.disarm()
                         self._file_failed(rel, e)
+                        self._not_analysed(rel, st)
                 wd.arm(max(0.05, min(self.lim.per_file_seconds, self._deadline - time.monotonic() + 1)))
                 try:
                     self._post_checks()
@@ -958,17 +1019,14 @@ class Scanner:
             except _Timeout:  # the timer fired between two files
                 wd.disarm()
                 self._time_limit()
-        if res.partial:
-            done = {fi.path for fi in res.files}
-            res.skipped = sum(1 for _, rel, _ in entries if rel not in done)
-        if time.monotonic() > self._deadline:
-            self._time_limit()
-        if self.opt.quality:
-            from .quality import run as run_quality
-            res.quality = run_quality(self._quality_files, semgrep=self.opt.semgrep)
-        if self.opt.second_opinion:
-            self._second_opinion(res)
-        return self._finish(res)
+
+    def _not_analysed(self, rel: str, st):
+        """A file whose analysis was cut short or failed is listed as not analysed (counted in coverage, exit code 2)."""
+        top = rel.split("!/", 1)[0]
+        if not any(fi.path == top for fi in self._res.files):
+            unit = self._unit_for(top) if self._units else None
+            self._res.files.append(FileInfo(path=top, size=getattr(st, "st_size", 0), kind="not-analysed",
+                                            skill=unit.path if unit else None))
 
     def _time_limit(self):
         if any(f.rule_id == "LIM-003" for f in self._res.findings):

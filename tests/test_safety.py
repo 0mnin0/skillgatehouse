@@ -133,9 +133,11 @@ class OwnCodeHygiene(unittest.TestCase):
             return base + "." + node.attr if base else node.attr
         return None
 
-    # The optional code-quality stage starts the Semgrep program the user installed and asked for. That is the one
-    # place a process is started: argument list only (never a string), no shell, and only from quality.py.
-    SUBPROCESS_ALLOWED = {("quality.py", "subprocess.run")}
+    # Processes are started in exactly two places, with an argument list (never a string) and no shell:
+    # - quality.py starts the Semgrep program the user installed and asked for (optional stage);
+    # - probe.py starts this same Python in isolated mode (-I) on the package's own probe script, for the hard
+    #   per-file time limit where no timer signal exists (Windows). Checked more strictly below.
+    SUBPROCESS_ALLOWED = {("quality.py", "subprocess.run"), ("probe.py", "subprocess.Popen")}
 
     def test_no_dangerous_calls(self):
         bad = []
@@ -147,6 +149,10 @@ class OwnCodeHygiene(unittest.TestCase):
                         first = node.args[0] if node.args else None
                         if not isinstance(first, (ast.List, ast.Name)) or any(kw.arg in ("shell", "executable") for kw in node.keywords):
                             bad.append("%s:%d %s with a string or shell" % (name, node.lineno, fn))
+                        elif name == "probe.py" and not (isinstance(first, ast.List) and len(first.elts) >= 2
+                                                         and self._name(first.elts[0]) == "sys.executable"
+                                                         and isinstance(first.elts[1], ast.Constant) and first.elts[1].value == "-I"):
+                            bad.append("%s:%d %s must start this Python with -I" % (name, node.lineno, fn))
                         continue
                     if fn in self.BANNED_CALLS:
                         bad.append("%s:%d %s" % (name, node.lineno, fn))

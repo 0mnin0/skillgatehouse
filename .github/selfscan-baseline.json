@@ -24,13 +24,6 @@
    "line": 322
   },
   {
-   "fingerprint": "6dc1e7fdd06e22907d1ce6117457e9ce",
-   "rule_id": "CMB-001",
-   "severity": "high",
-   "file": "skillgatehouse/data/iocs.json",
-   "line": 14940
-  },
-  {
    "fingerprint": "7fd1d92f35dc5409e36fd9207d12f063",
    "rule_id": "EXF-001",
    "severity": "medium",
@@ -134,6 +127,20 @@
    "severity": "high",
    "file": "skillgatehouse/nlintent.py",
    "line": 4
+  },
+  {
+   "fingerprint": "0921a31a91a893e50a84e5180f267c82",
+   "rule_id": "CMB-001",
+   "severity": "high",
+   "file": "skillgatehouse/probe.py",
+   "line": 105
+  },
+  {
+   "fingerprint": "b5a7cadc27abafb8a8de303d5540a5ef",
+   "rule_id": "PER-011",
+   "severity": "medium",
+   "file": "skillgatehouse/probe.py",
+   "line": 105
   },
   {
    "fingerprint": "dc12cd28438fdee9992b4bccf948cc08",
@@ -427,21 +434,21 @@
    "rule_id": "AGC-002",
    "severity": "medium",
    "file": "skillgatehouse/scanner.py",
-   "line": 1841
+   "line": 1899
   },
   {
    "fingerprint": "21e5e35df4d4cbc26f92e8925c8b6970",
    "rule_id": "AGC-002",
    "severity": "medium",
    "file": "skillgatehouse/scanner.py",
-   "line": 1843
+   "line": 1901
   },
   {
    "fingerprint": "41d0c067313513a3aabfded1b2b3778c",
    "rule_id": "AGC-002",
    "severity": "medium",
    "file": "skillgatehouse/scanner.py",
-   "line": 1851
+   "line": 1909
   },
   {
    "fingerprint": "6c86557e7220f75bd7dc91e6ff8aac20",
@@ -490,7 +497,7 @@
    "rule_id": "MIN-002",
    "severity": "medium",
    "file": "skillgatehouse/scanner.py",
-   "line": 1816
+   "line": 1874
   },
   {
    "fingerprint": "76fbb72023f63e69768412859bdc9269",
