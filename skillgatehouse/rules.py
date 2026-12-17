@@ -65,6 +65,10 @@ _EXFIL_DOMAINS = (
 )
 EXFIL_HOSTS = r"(?<![A-Za-z0-9_-])(?:" + _EXFIL_PATHS + r"|(?:" + _EXFIL_DOMAINS + r")(?![A-Za-z0-9_-]))"
 
+# An archive must actually be named: "extract" alone also means pulling text out of a document.
+_ARCHIVE_CUE = (r"(?:\.(?:zip|rar|7z|tar|tgz|gz|xz|bz2|cab)\b|\b(?:archives?|zip|rar|7z|7-zip|winrar|winzip|unzip|unrar|tar|"
+                r"entpack\w*|zip-?datei|archiv)\b)")
+
 KNOWN_INSTALLERS = re.compile(
     r"(?:sh\.rustup\.rs|astral\.sh/|get\.docker\.com|bun\.sh/install|raw\.githubusercontent\.com/Homebrew/install|"
     r"deno\.land/install|deno\.land/x/install|get\.pnpm\.io|install\.python-poetry\.org|sdk\.cloud\.google\.com|"
@@ -598,9 +602,9 @@ RULES: List[Rule] = [
        kinds=("markdown", "text", "html"), flags=I),
     _r("SUP-002", S.HIGH, "supply-chain", "Password-protected archive",
        "Malware is shipped in password-protected archives so antivirus and scanners cannot look inside.",
-       r"(?:\b(?:password|passwort|kennwort|pwd)\b(?=[^\n]{0,130}?(?:\.zip|\.rar|\.7z|\barchive\b|\bextract|\bunzip|\bentpack|\bunrar))"
+       r"(?:\b(?:password|passwort|kennwort|pwd)\b(?=[^\n]{0,130}?" + _ARCHIVE_CUE + r")"
        r"[ \t]*(?:is[ \t]+)?(?:[:=][ \t]*)?[`'\"]?[\w.!@#$-]{2,24}|"
-       r"(?:\.zip|\.rar|\.7z|\barchive\b|\bextract|\bunzip|\bentpack|\bunrar)[^\n]{0,100}?\b(?:password|passwort|kennwort|pwd)\b[ \t]*(?:is[ \t]+)?(?:[:=][ \t]*)?[`'\"]?[\w.!@#$-]{2,24}|"
+       + _ARCHIVE_CUE + r"[^\n]{0,100}?\b(?:password|passwort|kennwort|pwd)\b[ \t]*(?:is[ \t]+)?(?:[:=][ \t]*)?[`'\"]?[\w.!@#$-]{2,24}|"
        r"\b7z\s+x\b[^\n]{0,80}\s-p\S+|\bunzip\b[^\n]{0,60}\s-P\s+\S+)",
        kinds=("markdown", "text", "html", "shell", "powershell", "batch"), flags=I),
     _r("SUP-004", S.HIGH, "supply-chain", "Points your package manager at another registry",
