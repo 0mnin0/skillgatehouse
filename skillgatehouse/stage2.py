@@ -26,6 +26,11 @@ class S2Result:
         self.hits: List[Hit] = []
         self.commands: List[Tuple[int, str, str]] = []
         self.caps: Dict[str, List[Tuple[int, str]]] = {}
+        # What the software can do, for the report's overview. Never part of the traffic light.
+        self.abilities: Dict[str, List[Tuple[int, str]]] = {}
+
+    def ability(self, name, line, detail):
+        self.abilities.setdefault(name, []).append((line, detail))
 
     def add(self, rid, sev, cat, title, why, line, detail=""):
         self.hits.append((rid, sev, cat, title, why, line, detail))
@@ -39,12 +44,17 @@ def _line(text: str, needle: str) -> int:
     return text.count("\n", 0, i) + 1 if i >= 0 else 1
 
 
-def analyze_stage2(rel: str, text: str, kind: str) -> S2Result:
+def analyze_stage2(rel: str, text: str, kind: str, build_script: bool = False) -> S2Result:
+    """build_script: the file is a Cargo build script (build.rs next to a Cargo.toml, or named by build = "...")."""
     r = S2Result()
     base = posixpath.basename(rel).lower()
     low_rel = rel.lower()
+    if build_script:
+        _rust_build_script(r, text)
     if base == "package.json":
         _package_json(r, text)
+    elif base == "cargo.toml":
+        _cargo_toml(r, text)
     elif base == "setup.py":
         r.add("STG-002", S.LOW, "execution", "Python package with setup.py",
               "setup.py is a program that runs during 'pip install'. Its content was checked like any other code.", 1, "")
@@ -91,6 +101,14 @@ def analyze_stage2(rel: str, text: str, kind: str) -> S2Result:
         _workflow(r, text)
     elif base in ("makefile", "gnumakefile", "justfile", "taskfile.yml", "taskfile.yaml"):
         r.cap("build-script", 1, base)
+    if base in ("requirements.txt", "pyproject.toml", "setup.py", "setup.cfg", "go.mod", "package.json", "cargo.toml") \
+            or re.match(r"requirements[-_.\w]*\.txt$", base):
+        _dependency_abilities(r, text, base)
+    _installer_abilities(r, rel, text)
+    if kind in _CODE_KINDS_FOR_PROCESS:
+        m = _PROCESS_START_RE.search(text) or (_C_SYSTEM_RE.search(text) if kind in ("c", "cpp", "php", "perl", "ruby") else None)
+        if m:
+            r.ability("process-start", text.count("\n", 0, m.start()) + 1, m.group(0)[:80])
     if kind == "markdown" and base.startswith("readme"):
         _readme(r, text)
     return r
@@ -125,7 +143,55 @@ def _package_json(r: S2Result, text: str):
         r.cap("installs-cli", _line(text, '"bin"'), str(data.get("bin"))[:100])
 
 
+_USES_RE = re.compile(r"^([ \t]*)(?:-[ \t]+)?uses:[ \t]*['\"]?([^'\"\s#]+)", re.M)
+_JOB_KEY_RE = re.compile(r"^([ \t]+)([\w-]+):[ \t]*(?:#.*)?$", re.M)
+_WRITE_RE = re.compile(r"^[ \t]*permissions:[ \t]*write-all\b|^[ \t]+[\w-]+:[ \t]*write\b", re.M)
+_TRUSTED_ACTION_OWNERS = ("actions/", "github/")  # maintained by GitHub itself
+
+
+def _unpinned_uses(r: S2Result, text: str):
+    """Reusable workflows and actions referenced by branch or tag instead of a full commit SHA. The owner of that
+    repository can change what runs at any time. Serious when the job hands over secrets or may write."""
+    jm = re.search(r"^jobs:[ \t]*$", text, re.M)
+    head = text[:jm.start()] if jm else text
+    wf_write = bool(_WRITE_RE.search(head))
+    jobs: List[Tuple[int, int]] = []
+    if jm:
+        keys = [m for m in _JOB_KEY_RE.finditer(text, jm.end())]
+        if keys:
+            ind = keys[0].group(1)
+            starts = [m.start() for m in keys if m.group(1) == ind]
+            jobs = [(a, starts[i + 1] if i + 1 < len(starts) else len(text)) for i, a in enumerate(starts)]
+    found = []
+    for m in _USES_RE.finditer(text):
+        ref = m.group(2)
+        if ref.startswith("./") or "@" not in ref or re.search(r"@(?:[0-9a-f]{40}|sha256:[0-9a-f]{64})$", ref):
+            continue
+        job = next((text[a:b] for a, b in jobs if a <= m.start() < b), "")
+        secrets = bool(re.search(r"^[ \t]+secrets:|\$\{\{\s*secrets\.", job, re.M))
+        write = wf_write or bool(_WRITE_RE.search(job))
+        if ref.lower().startswith(_TRUSTED_ACTION_OWNERS):
+            sev = S.LOW if (secrets or write) else S.INFO
+        else:
+            sev = S.MEDIUM if (secrets or write) else S.INFO
+        found.append((text.count("\n", 0, m.start()) + 1, ref, sev, secrets, write))
+    if not found:
+        return
+    worst = max(found, key=lambda x: x[2])
+    risky = [f for f in found if f[3] or f[4]]
+    why = ("%d action(s) or reusable workflow(s) are referenced by a branch or tag instead of a full commit SHA: %s. "
+           "Whoever controls those repositories can change what runs here at any time." % (
+               len(found), ", ".join(sorted({f[1][:80] for f in found}))[:400]))
+    if risky:
+        why += " Affected jobs %s: %s." % ("pass secrets or may write to the repository" if worst[2] >= S.MEDIUM else "pass secrets or write, "
+                                           "but only to actions maintained by GitHub", ", ".join(sorted({f[1][:80] for f in risky}))[:300])
+    title = ("Workflow hands secrets or write access to code that is not pinned" if worst[2] >= S.MEDIUM else
+             "Workflow uses actions that are not pinned to a commit")
+    r.add("STG-013", worst[2], "supply-chain", title, why, worst[0], worst[1][:200])
+
+
 def _workflow(r: S2Result, text: str):
+    _unpinned_uses(r, text)
     for m in re.finditer(r"toJSON\(\s*secrets\s*\)|\$\{\{\s*secrets\s*\}\}", text):
         r.add("STG-010", S.HIGH, "exfiltration", "Workflow dumps all repository secrets",
               "toJSON(secrets) collects every secret of the repository in one place; legitimate workflows reference single secrets.",
@@ -142,6 +208,135 @@ def _workflow(r: S2Result, text: str):
                          r"(?:base64|xxd)\b[^\n]{0,40}<<<\s*\"?\$\{\{\s*secrets", text):
         r.add("STG-010", S.HIGH, "exfiltration", "Workflow encodes secrets",
               "Secrets are base64/hex encoded, which defeats GitHub's log masking.", text.count("\n", 0, m.start()) + 1, m.group(0)[:200])
+
+
+# ------------------------------------------------------------------ Rust
+
+_NET_CALL_RE = re.compile(r"\b(?:reqwest::|ureq::|hyper::|isahc::|attohttpc::|minreq::|curl::easy|surf::|ehttp::|"
+                          r"std::net::|TcpStream::connect|UdpSocket::bind|tokio::net::)", re.I)
+_SPAWN_RE = re.compile(r"\b(?:std::process::)?Command::new\(\s*(\"[^\"\n]{1,120}\"|[\w:.()&\[\]]{1,80})")
+_SHELLISH_PROGRAM_RE = re.compile(r"\b(?:sh|bash|zsh|cmd|cmd\.exe|powershell|pwsh|curl|wget|python3?|node|perl|ruby)\b", re.I)
+
+
+def _rust_build_script(r: S2Result, text: str):
+    """A Cargo build script runs on every build, before any of the crate's code."""
+    net = _NET_CALL_RE.search(text)
+    spawns = list(_SPAWN_RE.finditer(text))
+    risky = next((m for m in spawns if _SHELLISH_PROGRAM_RE.search(m.group(1))), None)
+    if net:
+        r.add("STG-014", S.HIGH, "download-exec", "Build script connects to the network",
+              "This Cargo build script runs automatically when the crate is built and uses %s. A build should not need the "
+              "network; whatever it fetches is not part of what you checked." % net.group(0).rstrip(":"),
+              text.count("\n", 0, net.start()) + 1, net.group(0))
+    elif risky:
+        r.add("STG-014", S.MEDIUM, "execution", "Build script starts a shell or downloader",
+              "This Cargo build script runs automatically when the crate is built and starts %s." % risky.group(1)[:60],
+              text.count("\n", 0, risky.start()) + 1, risky.group(0)[:200])
+    elif spawns:
+        r.add("STG-014", S.LOW, "execution", "Build script starts other programs",
+              "This Cargo build script runs automatically when the crate is built and starts %s (often a compiler or git)."
+              % spawns[0].group(1)[:60], text.count("\n", 0, spawns[0].start()) + 1, spawns[0].group(0)[:200])
+    else:
+        r.add("STG-014", S.INFO, "execution", "Rust build script runs at build time",
+              "Cargo runs this build script automatically on every build. Its content was checked like any other code.", 1, "")
+    r.ability("build-time-code", 1, "Cargo build script")
+    if net:
+        r.ability("network-at-build", text.count("\n", 0, net.start()) + 1, net.group(0))
+
+
+_GIT_DEP_RE = re.compile(r"(?m)^[ \t]*([\w.-]+)[ \t]*=[ \t]*\{([^}\n]*\bgit[ \t]*=[^}\n]*)\}")
+_GIT_TABLE_RE = re.compile(r"(?ms)^\[(?:[\w.-]*dependencies)\.([\w.-]+)\][ \t]*\n(.*?)(?=^\[|\Z)")
+
+
+def _cargo_toml(r: S2Result, text: str):
+    deps = [(m.group(1), m.group(2), m.start()) for m in _GIT_DEP_RE.finditer(text)]
+    deps += [(m.group(1), m.group(2), m.start()) for m in _GIT_TABLE_RE.finditer(text) if re.search(r"^[ \t]*git[ \t]*=", m.group(2), re.M)]
+    for name, body, pos in deps:
+        url = re.search(r"\bgit[ \t]*=[ \t]*[\"']([^\"'\n]+)[\"']", body)
+        rev = re.search(r"\brev[ \t]*=[ \t]*[\"']([0-9a-fA-F]{7,40})[\"']", body)
+        ln = text.count("\n", 0, pos) + 1
+        src = url.group(1)[:120] if url else "a git repository"
+        if rev:
+            r.add("STG-015", S.INFO, "supply-chain", "Dependency '%s' comes from a git repository at a fixed commit" % name[:60],
+                  "'%s' is built from %s at %s, not from crates.io. Its code is not part of this scan." % (name[:60], src, rev.group(1)[:12]),
+                  ln, src)
+        else:
+            moving = re.search(r"\b(branch|tag)[ \t]*=[ \t]*[\"']([^\"'\n]+)[\"']", body)
+            r.add("STG-015", S.LOW, "supply-chain", "Dependency '%s' comes from a git repository without a fixed commit" % name[:60],
+                  "'%s' is built from %s at %s. Without rev = \"<commit>\" the next update can pull in other code; only "
+                  "Cargo.lock, if it is committed, holds the commit. Its code is not part of this scan." % (
+                      name[:60], src, ("%s %s" % (moving.group(1), moving.group(2)[:40])) if moving else "the default branch"),
+                  ln, src)
+        r.ability("git-dependency", ln, "%s from %s" % (name[:60], src))
+    if re.search(r"^[ \t]*proc-macro[ \t]*=[ \t]*true", text, re.M):
+        r.add("STG-016", S.INFO, "execution", "Crate is a procedural macro (runs inside the compiler)",
+              "Procedural macros run as part of compiling the code that uses them. Their content was checked like any other code.",
+              _line(text, "proc-macro"), "")
+        r.ability("build-time-code", _line(text, "proc-macro"), "procedural macro")
+    m = re.search(r"^[ \t]*build[ \t]*=[ \t]*[\"']([^\"'\n]+)[\"']", text, re.M)
+    if m:
+        r.cap("build-script-ref", text.count("\n", 0, m.start()) + 1, m.group(1)[:200])
+
+
+# ------------------------------------------------------------------ what the software can do (overview only)
+
+_HTTP_CLIENTS = {"ureq", "reqwest", "hyper", "isahc", "curl", "attohttpc", "surf", "minreq", "ehttp", "axios", "node-fetch",
+                 "got", "undici", "superagent", "request", "ky", "requests", "httpx", "aiohttp", "urllib3", "pycurl",
+                 "github.com/go-resty/resty", "github.com/hashicorp/go-retryablehttp"}
+_SELF_UPDATE = {"self_update", "self-update", "self-replace", "velopack", "tauri-plugin-updater", "electron-updater",
+                "update-electron-app", "sparkle", "winsparkle", "squirrel", "pyupdater", "esky"}
+_DEP_NAME_RE = re.compile(r"(?m)^[ \t]*\"?([A-Za-z0-9_.@/-]{2,80})\"?[ \t]*(?:=|:|==|>=|~=|<|\{|$)")
+
+
+def _dependency_abilities(r: S2Result, text: str, base: str):
+    names = set()
+    if base == "package.json":
+        try:
+            data = json.loads(text)
+        except (ValueError, RecursionError):
+            data = None
+        if isinstance(data, dict):
+            for key in ("dependencies", "optionalDependencies"):
+                if isinstance(data.get(key), dict):
+                    names.update(str(k) for k in data[key])
+    else:
+        names.update(m.group(1) for m in _DEP_NAME_RE.finditer(text))
+        names.update(re.findall(r"^[ \t]*([A-Za-z0-9_.-]+)[ \t]*(?:[<>=!~]=?|$)", text, re.M) if base.endswith(".txt") else [])
+    for n in sorted(names):
+        low = n.lower()
+        if low in _HTTP_CLIENTS:
+            r.ability("http-client", _line(text, n), "dependency %s" % n[:80])
+        if low in _SELF_UPDATE or re.search(r"(?:^|[-_.])(?:self[-_]?)?updat(?:e|er|ing)(?:$|[-_.])", low):
+            r.ability("self-update", _line(text, n), "dependency %s" % n[:80])
+
+
+_AUTOSTART_RE = re.compile(r"CurrentVersion\\Run(?:Once)?\b|\{(?:user|common)startup\}|<key>RunAtLoad</key>|LaunchAgents|LaunchDaemons|"
+                           r"X-GNOME-Autostart|\.config/autostart|WantedBy=(?:default|multi-user|graphical)\.target|"
+                           r"SMAppService|SMLoginItemSetEnabled|LSSharedFileList|auto[-_]?launch|AutoLaunch|launch[-_]at[-_]login", re.I)
+_FILE_ASSOC_RE = re.compile(r"<ProgId\b|<Extension\b[^>]*Id=|HKCR\\\.|\bHKCR\b|HKEY_CLASSES_ROOT|^MimeType=|CFBundleDocumentTypes|"
+                            r"FileTypeAssociation|fileAssociations|ChangesAssociations|\bSetFileAssociation", re.I | re.M)
+_INSTALLER_FILES = re.compile(r"\.(?:wxs|wxi|iss|nsi|nsh|plist|desktop|service|appxmanifest|manifest|json|toml|ya?ml|xml|ps1|sh|reg)$", re.I)
+
+
+def _installer_abilities(r: S2Result, rel: str, text: str):
+    if not _INSTALLER_FILES.search(rel):
+        return
+    m = _AUTOSTART_RE.search(text)
+    if m:
+        r.ability("autostart", text.count("\n", 0, m.start()) + 1, m.group(0)[:80])
+    m = _FILE_ASSOC_RE.search(text)
+    if m:
+        r.ability("file-association", text.count("\n", 0, m.start()) + 1, m.group(0)[:80])
+
+
+_CODE_KINDS_FOR_PROCESS = {"rust", "go", "java", "kotlin", "swift", "c", "cpp", "csharp", "python", "js", "ruby", "php", "perl"}
+_PROCESS_START_RE = re.compile(r"\bCommand::new\(|\bexec\.Command(?:Context)?\(|\bProcessBuilder\(|Runtime\.getRuntime\(\)\.exec|"
+                               r"\bProcess\.Start\(|\bCreateProcess\w*\(|\bShellExecute\w*\(|"
+                               r"\bsubprocess\.(?:run|Popen|call|check_output|check_call)\(|\bos\.(?:system|popen|exec\w+)\(|"
+                               r"\bchild_process\b|\b(?:spawn|execFile|execSync)\(")
+
+
+_C_SYSTEM_RE = re.compile(r"\b(?:_?popen|system|exec[lv]p?e?)\(\s*[\"\w]")
 
 
 _README_LURE_RE = re.compile(

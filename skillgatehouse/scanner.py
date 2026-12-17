@@ -724,6 +724,7 @@ class ScanResult:
     not_opened: List[str] = field(default_factory=list)  # named like credential stores: never opened, on purpose
     unread_dirs: List[str] = field(default_factory=list)  # folders that could not be listed
     skipped: int = 0  # listed files never reached because the scan stopped early
+    abilities: Dict[str, List[Tuple[str, int, str]]] = field(default_factory=dict)  # overview only, never the verdict
     started: float = 0.0
     duration: float = 0.0
     ioc_sources: List[str] = field(default_factory=list)
@@ -870,6 +871,8 @@ class Scanner:
         self._blob_sha1: Dict[str, Tuple[str, ...]] = {}
         self._quality_files: Dict[str, Tuple[str, bytes]] = {}
         self._model_texts: Dict[str, str] = {}
+        self._build_refs: Set[str] = set()
+        self._cargo_dirs: Set[str] = set()
         self._ref_texts: List[str] = []  # instruction files, install hooks and build settings: files named there are never test-only
         self._test_ranges: Dict[str, List[Tuple[int, int]]] = {}
         root = res.target
@@ -894,6 +897,7 @@ class Scanner:
             return self._finish(res)
         self._units = self._find_units(entries)
         res.skills = self._units
+        self._cargo_dirs = {posixpath.dirname(rel) for _, rel, _ in entries if posixpath.basename(rel) == "Cargo.toml"}
         # When (almost) every file carries the executable flag, the file system sets it for everything (a Windows drive
         # under WSL, FAT/exFAT, many network shares). Then the flag says nothing about a single file.
         n_exec = sum(1 for _, _, st in entries if st.st_mode & 0o111)
@@ -1529,7 +1533,21 @@ class Scanner:
         except ImportError:  # pragma: no cover
             analyze_stage2 = None
         if analyze_stage2 is not None:
-            s2 = analyze_stage2(rel, text, kind)
+            base_l = posixpath.basename(rel).lower()
+            build_script = "!/" not in rel and kind == "rust" and (
+                (base_l == "build.rs" and posixpath.dirname(rel) in self._cargo_dirs) or rel in self._build_refs)
+            s2 = analyze_stage2(rel, text, kind, build_script=build_script)
+            for ln, ref in s2.caps.get("build-script-ref", []):
+                self._build_refs.add(posixpath.normpath(posixpath.join(posixpath.dirname(rel), ref)))
+            if "!/" not in rel:
+                in_tests = _test_path_reason(rel) is not None
+                for name, lst in s2.abilities.items():
+                    if name == "process-start" and in_tests:
+                        continue  # what tests start says little about what the software does
+                    for ln, d in lst:
+                        got = self._res.abilities.setdefault(name, [])
+                        if len(got) < 20:
+                            got.append((rel, ln, sanitize(d, 120)))
             for h in s2.hits:
                 self._hit(ctx, h, snippet_text=(text, idx))
             for ln, cmd, why in s2.commands:
