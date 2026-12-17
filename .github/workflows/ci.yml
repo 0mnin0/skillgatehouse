@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
         python: ["3.9", "3.10", "3.11", "3.12", "3.13"]
         # setup-python has no 3.9 build for the newest Ubuntu image; test 3.9 on an older one.
         exclude:
@@ -40,9 +40,14 @@ jobs:
         run: python -I -m unittest discover -s tests -t tests -v
 
   false-positives:
-    name: false-positive corpus (official Anthropic skills)
-    runs-on: ubuntu-latest
+    name: false-positive corpus (official Anthropic skills, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # Windows checks out with CRLF line endings and has no file identity in directory listings.
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -52,10 +57,13 @@ jobs:
           repository: anthropics/skills
           path: corpus
           persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
       - name: Every official skill must be green
         env:
           SKILLGATEHOUSE_FP_CORPUS: ${{ github.workspace }}/corpus/skills
-        run: python3 -I -m unittest discover -s tests -t tests -p test_false_positives.py -v
+        run: python -I -m unittest discover -s tests -t tests -p test_false_positives.py -v
 
   self-scan:
     name: self-scan

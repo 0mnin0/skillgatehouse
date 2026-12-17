@@ -83,7 +83,7 @@ class Corpus(unittest.TestCase):
         bad = {}
         for d in skills:
             res = scan_path(d)
-            if res.verdict != Verdict.GREEN:
+            if res.verdict != Verdict.GREEN or not res.complete:  # green because nothing was read is no pass
                 bad[os.path.relpath(d, root)] = sorted("%s:%s@%s:%s" % (f.rule_id, f.severity.label, f.file, f.line)
                                                        for f in res.findings if f.severity >= S.MEDIUM)
         self.assertEqual(bad, {})
