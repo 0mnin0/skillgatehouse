@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from _util import ScanCase, run_cli, skill_md, write_tree
+from _util import ScanCase, make_symlink, run_cli, skill_md, write_tree
 from skillgatehouse import fsutil
 from skillgatehouse.cli import _guard_refuses
 from skillgatehouse.model import Severity as S, Verdict
@@ -106,11 +106,11 @@ class SwapProtection(unittest.TestCase):
             with self.assertRaises(fsutil.FileChanged):
                 os.close(fsutil.open_listed(self.path, listed))
 
-    @unittest.skipUnless(hasattr(os, "symlink") and os.name != "nt", "needs symbolic links that open() can follow")
     def test_link_put_in_place_is_refused_where_open_follows_links(self):
+        # On Windows this is the real case: os.open follows links there.
         listed = os.lstat(self.path)
         os.remove(self.path)
-        os.symlink(os.path.join(self.tmp, "secret.txt"), self.path)
+        make_symlink(self, os.path.join(self.tmp, "secret.txt"), self.path)
         with mock.patch.object(fsutil, "O_NOFOLLOW", 0):  # as on Windows: os.open follows the link
             with self.assertRaises(fsutil.FileChanged):
                 os.close(fsutil.open_listed(self.path, listed))
