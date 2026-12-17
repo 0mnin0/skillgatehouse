@@ -1668,7 +1668,9 @@ class Scanner:
         agent reads comments too. Joining backslash-continued lines is not treated as hiding.
         """
         code = strip_comments(text, kind) if kind in CODE_KINDS or kind in ("yaml", "toml") else text
-        full_src = text
+        # Compiled languages: injection wording lives in comments and strings. The injection rules read every line that
+        # holds one (whole lines, so "ignore " + "previous ..." stays joinable) and skip lines of pure code.
+        full_src = _text_lines_view(text, kind) if kind in C_FAMILY_KINDS else text
         base_code = _join_continuations(code)
         base_full = _join_continuations(full_src) if code is not text else base_code
         ix_code = LineIndex(base_code) if base_code is not text else idx
