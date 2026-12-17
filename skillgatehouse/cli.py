@@ -253,6 +253,8 @@ def cmd_installed(args) -> int:
         merged.skipped += r.skipped
         merged.not_opened.extend(prefix + "/" + x if os.path.isdir(loc) else prefix for x in r.not_opened)
         merged.unread_dirs.extend(prefix + "/" + x if x != "." else prefix for x in r.unread_dirs)
+        for name, lst in r.abilities.items():
+            merged.abilities.setdefault(name, []).extend((prefix + "/" + f if os.path.isdir(loc) else prefix, ln, d) for f, ln, d in lst)
         merged.duration += r.duration
         merged.ioc_sources, merged.ioc_count = r.ioc_sources, r.ioc_count
     merged.findings.extend(analyze_cross(units))

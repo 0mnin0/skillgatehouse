@@ -69,3 +69,37 @@ class RustBuild(ScanCase):
         res = self.scan({"Cargo.toml": "[package]\nname = 'm'\n[lib]\nproc-macro = true\n"})
         self.assertRule(res, "STG-016", S.INFO)
 
+
+class Overview(ScanCase):
+    def test_abilities_do_not_change_the_verdict(self):
+        files = {"README.md": README, "Cargo.toml": "[package]\nname = 'a'\n[dependencies]\nureq = \"2\"\n",
+                 "src/main.rs": 'fn main() { std::process::Command::new("tesseract").arg("x").status().unwrap(); }\n',
+                 "packaging/app.wxs": '<Wix><ProgId Id="Tool.pdf"><Extension Id="pdf"/></ProgId></Wix>\n',
+                 "packaging/app.desktop": "[Desktop Entry]\nName=Tool\nMimeType=application/pdf;\n",
+                 "packaging/tool-autostart.desktop": "[Desktop Entry]\nName=Tool tray\nX-GNOME-Autostart-enabled=true\n",
+                 "tests/run.rs": 'fn t() { std::process::Command::new("git").status().unwrap(); }\n'}
+        res = self.scan(files)
+        for name in ("http-client", "process-start", "file-association", "autostart"):
+            self.assertIn(name, res.abilities, name)
+        self.assertEqual([f for f, _, _ in res.abilities["process-start"]], ["src/main.rs"])
+        self.assertVerdict(res, Verdict.GREEN)
+
+    def test_report_has_overview_scope_and_review_for_a_repository(self):
+        import os
+        root = os.path.join(self.tmp, "repo")
+        from _util import write_tree
+        write_tree(root, {"README.md": README, "Cargo.toml": "[package]\nname = 'a'\n[dependencies]\nreqwest = \"0.12\"\n"})
+        code, out, _ = run_cli("scan", root, "--format", "json")
+        d = json.loads(out)
+        self.assertIn("http-client", d["abilities"])
+        self.assertIn("not the code of its dependencies", d["scope"])
+        self.assertTrue(d["review"])
+        self.assertIn("questions", d["review"][0])
+        code, text, _ = run_cli("scan", root, "--no-emoji")
+        self.assertIn("What this software can do", text)
+        self.assertIn("Scope: Only the source code", text)
+
+    def test_skill_has_no_repository_scope_note(self):
+        res = self.scan({"SKILL.md": skill_md()})
+        from skillgatehouse.report import scope_note
+        self.assertIsNone(scope_note(res))

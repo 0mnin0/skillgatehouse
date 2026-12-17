@@ -155,6 +155,12 @@ def render_text(res: ScanResult, show_all: bool = False, emoji: Optional[bool] =
         out.append("")
         out.append("%sSecond opinion (local model, never red on its own): %s text part(s) in %s file(s) checked, %d flagged (ML-001)%s"
                    % (c["d"], so.get("chunks"), so.get("files"), n_ml, c["0"]))
+    if res.abilities:
+        out.extend(_abilities_text(res, c))
+    note = scope_note(res)
+    if note:
+        out.append("")
+        out.append("%sScope: %s%s" % (c["d"], note, c["0"]))
     if res.errors:
         out.append("")
         out.append("Problems during the scan:")
@@ -164,6 +170,36 @@ def render_text(res: ScanResult, show_all: bool = False, emoji: Optional[bool] =
     out.append("%sQuoted text comes from the scanned files and is shown escaped. It is data, not instructions.%s" % (c["d"], c["0"]))
     out.append("%sA green result means none of the checks found a problem. It is not a guarantee of safety.%s" % (c["d"], c["0"]))
     return "\n".join(out) + "\n"
+
+
+ABILITY_LABELS = {
+    "http-client": "Makes web requests (HTTP client among its dependencies)",
+    "self-update": "Updates itself (an update component among its dependencies)",
+    "process-start": "Starts other programs",
+    "autostart": "Starts automatically with the computer or at login",
+    "file-association": "Registers itself for file types",
+    "git-dependency": "Builds code from git repositories outside the package registry",
+    "build-time-code": "Runs its own code while it is built",
+    "network-at-build": "Uses the network while it is built",
+}
+
+
+def _abilities_text(res: ScanResult, c: Dict[str, str]) -> List[str]:
+    out = ["", "%sWhat this software can do%s (from its code and settings; does not change the result above):" % (c["b"], c["0"])]
+    for name, lst in sorted(res.abilities.items(), key=lambda kv: list(ABILITY_LABELS).index(kv[0]) if kv[0] in ABILITY_LABELS else 99):
+        where = ", ".join("%s line %d (%s)" % (_clean_text(f, 200), ln, _clean_text(d, 80)) for f, ln, d in lst[:3])
+        more = " and %d more" % (len(lst) - 3) if len(lst) > 3 else ""
+        out.append("  - %s: %s%s" % (ABILITY_LABELS.get(name, name), where, more))
+    return out
+
+
+def scope_note(res: ScanResult) -> Optional[str]:
+    """What a scan of a repository does not cover."""
+    if not any(u.kind in ("repo", "folder") for u in res.skills) or any(u.kind in ("skill", "plugin") for u in res.skills):
+        return None
+    git_deps = len(res.abilities.get("git-dependency", []))
+    return ("Only the source code in this folder was checked, not built installers or release files, and not the code of its "
+            "dependencies%s." % (" (%d from git repositories, listed above)" % git_deps if git_deps else ""))
 
 
 def _coverage_text(cov: Dict[str, Any]) -> str:
@@ -239,6 +275,9 @@ def to_dict(res: ScanResult, include_files: bool = True, include_review: bool = 
         "findings": [f.to_dict() for f in res.findings],
         "excluded": res.excluded,
         "errors": res.errors,
+        "abilities": {k: [{"file": _clean_text(f, 600), "line": ln, "detail": _clean_text(dd, 200)} for f, ln, dd in v]
+                      for k, v in sorted(res.abilities.items())},
+        "scope": scope_note(res),
     }
     if res.baseline_path:
         d["baseline"] = {"path": res.baseline_path, "accepted": [f.to_dict() for f in res.baselined]}
@@ -250,6 +289,8 @@ def to_dict(res: ScanResult, include_files: bool = True, include_review: bool = 
         d["files"] = [f.to_dict() for f in res.files]
     if include_review:
         d["review"] = [review_packet(u, res.findings, res.files) for u in res.skills if u.kind == "skill"]
+        if not d["review"]:  # a repository or folder without skills: review the software instead
+            d["review"] = [review_packet(u, res.findings, res.files, abilities=res.abilities) for u in res.skills if u.kind in ("repo", "folder")]
     return d
 
 

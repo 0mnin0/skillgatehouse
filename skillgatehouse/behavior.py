@@ -9,7 +9,7 @@ sent anywhere.
 from __future__ import annotations
 
 import re
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 from .model import Finding, Severity
 from .textio import sanitize
@@ -123,9 +123,29 @@ def _short(s: str, n: int = 120) -> str:
     return s if len(s) <= n else s[:n - 1] + "\u2026"
 
 
-def review_packet(unit, findings: List[Finding], files) -> Dict:
-    """A compact, data-only summary for a local semantic review by the calling agent."""
+SOFTWARE_QUESTIONS = [
+    "Does the software need each ability listed under 'abilities' for what its README says it does?",
+    "Where does it update itself or download code, and is that signed or pinned?",
+    "Which dependencies come from git repositories or outside the usual registry, and who controls them?",
+    "Do the build scripts, install hooks or CI workflows run anything the project does not explain?",
+]
+
+
+def review_packet(unit, findings: List[Finding], files, abilities: Optional[Dict] = None) -> Dict:
+    """A compact, data-only summary for a local semantic review by the calling agent. For a repository or folder that
+    is not a skill, the questions are about the software and its abilities."""
     caps = _unit_caps(unit)
+    if unit.kind not in ("skill", "plugin"):
+        return {
+            "software": unit.path,
+            "kind": unit.kind,
+            "abilities": {k: [{"file": f, "line": ln, "detail": d} for f, ln, d in v[:5]] for k, v in (abilities or {}).items()},
+            "files": len([fi for fi in files if fi.skill == unit.path]),
+            "top_findings": [{"rule": f.rule_id, "severity": f.severity.label, "title": f.title, "file": f.file, "line": f.line}
+                             for f in findings if f.skill == unit.path][:30],
+            "not_checked": "Built installers and release files, and the code of dependencies, were not part of this scan.",
+            "questions": SOFTWARE_QUESTIONS,
+        }
     return {
         "skill": unit.name,
         "path": unit.path,
