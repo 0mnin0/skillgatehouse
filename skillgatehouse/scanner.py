@@ -2158,8 +2158,6 @@ class Scanner:
             elif f.severity > best[k].severity:
                 best[k] = f
         res.findings = sorted((best[k] for k in order), key=lambda f: (-int(f.severity), f.file or "", f.line or 0, f.rule_id))
-        if any(f.partial for f in res.files):
-            res.partial = True
         for u in getattr(self, "_units", []) or []:
             u.verdict = verdict_for(f.severity for f in res.findings if f.skill == u.path)
         h = hashlib.sha256()

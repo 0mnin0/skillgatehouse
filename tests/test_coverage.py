@@ -171,3 +171,16 @@ class Coverage(ScanCase):
         self.assertFalse(whole)
         self.assertEqual(files, [".npmrc", "notes/hidden.md"])
         self.assertNotEqual(res.verdict, Verdict.GREEN)
+
+
+class PartlyChecked(ScanCase):
+    def test_large_file_is_incomplete_but_not_exit_2(self):
+        from skillgatehouse.model import Limits
+        from skillgatehouse.scanner import ScanOptions, scan_path
+        root = os.path.join(self.tmp, "big")
+        write_tree(root, {"SKILL.md": skill_md(), "data/big.txt": "harmless filler line\n" * 20000})
+        res = scan_path(root, ScanOptions(limits=Limits(max_analyze_bytes=100000, max_file_bytes=200000)))
+        self.assertFalse(res.complete)
+        self.assertFalse(res.could_not_check(), "a size limit is reported (LIM-002) and counted, but is no read error")
+        self.assertEqual(res.coverage()["files_partly_checked"], 1)
+        self.assertIn("data/big.txt", res.unchecked()[1])
