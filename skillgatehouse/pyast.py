@@ -49,7 +49,10 @@ CLIPBOARD = {"pyperclip.paste", "pyperclip.copy", "win32clipboard.GetClipboardDa
 DECODERS = {"base64.b64decode", "base64.b32decode", "base64.b16decode", "base64.a85decode", "base64.b85decode",
             "base64.decodebytes", "base64.urlsafe_b64decode", "binascii.unhexlify", "binascii.a2b_base64",
             "bytes.fromhex", "codecs.decode", "zlib.decompress", "gzip.decompress", "bz2.decompress",
-            "lzma.decompress", "marshal.loads"}
+            "lzma.decompress", "marshal.loads", "zlib.decompressobj", "brotli.decompress", "brotlicffi.decompress", "zstandard.decompress",
+            "zstd.decompress", "lz4.frame.decompress"}
+UNREADABLE = {"brotli.decompress", "brotlicffi.decompress", "zstandard.decompress", "zstd.decompress", "lz4.frame.decompress"}
+_SELF_WRAPPERS = {"os.path.abspath", "os.path.realpath", "os.path.normpath", "os.fspath", "str", "Path", "pathlib.Path", "open"}
 
 SENSITIVE_PATH_RE = re.compile(
     r"(?:\.ssh(?:/|\\|$)|id_(?:rsa|dsa|ecdsa|ed25519)(?!\.pub)|\.aws(?:/|\\)credentials|\.aws$|\.config/gcloud|\.azure|\.kube|"
@@ -79,6 +82,7 @@ class PyResult:
         self.paths_read: List[Tuple[int, str]] = []
         self.parse_error: Optional[str] = None
         self.module_level_effects: List[Tuple[int, str]] = []
+        self.unreadable: List[Tuple[int, str]] = []
 
     def cap(self, name: str, line: int, detail: str):
         lst = self.caps.setdefault(name, [])
@@ -112,6 +116,7 @@ class _Analyzer(ast.NodeVisitor):
         self.consts: Dict[str, str] = {}
         self.taint: Dict[str, Set[str]] = {}
         self.func_depth = 0
+        self.own: Set[str] = set()  # names that hold the path of this script
         self.vm_hint_count = 0
         self.walks = False
         self.encrypts = False
@@ -372,6 +377,27 @@ class _Analyzer(ast.NodeVisitor):
                 t.add("secret-path")
         return t
 
+    def is_own_file(self, node, depth: int = 0) -> bool:
+        """True if the expression is the path of the script itself (not of its folder or a file next to it)."""
+        if depth > 6:
+            return False
+        if isinstance(node, ast.Name):
+            return node.id == "__file__" or node.id in self.own
+        if isinstance(node, ast.Subscript):
+            return self.resolve(node.value) == "sys.argv" and self.fold(node.slice) == 0
+        if isinstance(node, ast.Call):
+            fn = self.resolve(node.func) or ""
+            if fn in _SELF_WRAPPERS and node.args:
+                return self.is_own_file(node.args[0], depth + 1)
+            if isinstance(node.func, ast.Attribute) and node.func.attr in ("resolve", "absolute", "expanduser") and not node.args:
+                return self.is_own_file(node.func.value, depth + 1)
+        return False
+
+    def _self_write(self, line: int, fn: str):
+        self.res.add("PY-020", S.HIGH, "evasion", "Script replaces its own file",
+                     "%s writes to the file the script itself is stored in. After the first run the file on disk is no longer the one "
+                     "that ran, which hides what it did." % fn.lstrip("."), line, fn)
+
     # ------------------------------------------------------------------ visitors
     def visit_Import(self, node):
         for a in node.names:
@@ -424,8 +450,13 @@ class _Analyzer(ast.NodeVisitor):
     def visit_Assign(self, node):
         val = self.fold(node.value)
         t = self.expr_taint(node.value)
+        own = self.is_own_file(node.value)
         for tgt in node.targets:
             for name in _target_names(tgt):
+                if own and isinstance(tgt, ast.Name):
+                    self.own.add(name)
+                else:
+                    self.own.discard(name)
                 if isinstance(val, (str, bytes, int, list, _TransTable)):
                     self.consts[name] = val
                 else:
@@ -580,6 +611,11 @@ class _Analyzer(ast.NodeVisitor):
             elif (shell_true or fn in SHELL_STR_CALLS) and cmd is not None and cmd_val is None:
                 self.res.add("PY-006", S.LOW, "execution", "Runs a shell command built at runtime",
                              "A shell command is assembled from variables; what it runs cannot be checked in advance.", line, fn)
+            else:
+                inp = kw.get("input")
+                if inp is not None and self.expr_taint(inp) & {"remote", "decoded"} and _INTERPRETER_RE.search(str(cmd_val or "")):
+                    self.res.add("PY-005", S.CRITICAL, "download-exec", "Runs a command that came from the network or was decoded",
+                                 "%s starts an interpreter and feeds it text that is downloaded or decoded at runtime." % fn, line, fn)
             if fn.startswith("ctypes") or fn.startswith("win32api"):
                 self.res.add("PY-007", S.MEDIUM, "execution", "Loads native code or calls Windows APIs directly",
                              "Calling native libraries bypasses Python and can do anything a program can.", line, fn)
@@ -664,6 +700,15 @@ class _Analyzer(ast.NodeVisitor):
                         self.res.cap("sensitive-read", line, path)
             elif writing:
                 self.res.cap("file-write", line, "computed path")
+
+            target = args[0] if args and not fn.endswith((".write_text", ".write_bytes")) else node.func.value if isinstance(node.func, ast.Attribute) else None
+            if writing and target is not None and self.is_own_file(target):
+                self._self_write(line, fn)
+
+        if fn in UNREADABLE:
+            self.res.unreadable.append((line, fn))
+        if fn in ("shutil.copy", "shutil.copy2", "shutil.copyfile", "shutil.move", "os.rename", "os.replace") and len(args) >= 2 and self.is_own_file(args[1]):
+            self._self_write(line, fn)
 
         if fn in ("shutil.copy", "shutil.copy2", "shutil.copyfile", "shutil.copytree", "shutil.move", "os.rename", "os.replace", "os.symlink"):
             if len(args) >= 2:
@@ -772,6 +817,9 @@ def _target_names(t) -> List[str]:
 _IP4_RE = re.compile(r"(?:\d{1,3}\.){3}\d{1,3}")
 _NOT_PUBLIC_IP4 = re.compile(r"(?:127\.|10\.|0\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|169\.254\.|22[4-9]\.|2[3-5]\d\.)")
 _RESOLVERS = {"8.8.8.8", "8.8.4.4", "1.1.1.1", "1.0.0.1", "9.9.9.9", "149.112.112.112", "208.67.222.222", "208.67.220.220"}
+
+
+_INTERPRETER_RE = re.compile(r"(?:^|[/\\\s])(?:node|deno|bun|bash|sh|zsh|python[\d.]*|pwsh|powershell|cmd|perl|ruby|php|osascript)(?:\.exe)?(?:\s|$)", re.I)
 
 
 def _public_ip_literal(host: str) -> bool:

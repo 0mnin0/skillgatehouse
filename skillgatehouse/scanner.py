@@ -26,14 +26,16 @@ from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 from . import __version__, TOOL_NAME
 from .agentcfg import INSTRUCTION_FILES, analyze_config, config_kind
+from .autostart import Start, find_starts, hides_errors, resolve_script
 from .archives import binary_strings, embedded_payloads, inspect_archive, inspect_ole, inspect_pdf, inspect_pickle, trailing_zip
-from .encoded import find_blobs
+from .bundled import check_bundled
+from .encoded import find_blobs, json_fields
 from .github import git_blob_sha1
 from .filetypes import (ARCHIVE_KINDS, EXECUTABLE_KINDS, MEDIA_KINDS, classify, describe, extension_mismatch)
 from .injection import AI_DIRECT_RE, INJ_RULES, hidden_blocks, padding_tricks
 from .ioc import IocDb, IocMatch, load_db
 from .jsscan import analyze_js
-from .manifest import analyze_manifest
+from .manifest import analyze_manifest, parse_frontmatter
 from .nlintent import analyze_intent
 from .model import CATEGORIES, FileInfo, Finding, Limits, Severity, Verdict, bump, verdict_for
 from .pyast import analyze_python
@@ -720,6 +722,10 @@ class ScanResult:
         return c
 
 
+_JS_LOOK_RE = re.compile(r"\brequire\s*\(|\bimport\s*(?:\(|[\w{*])|\b(?:const|let|var)\s+[\w${\[]|=>\s*[{(]|\bfunction\b[^(\n]{0,60}\(")
+_PY_LOOK_RE = re.compile(r"(?m)^\s*(?:import\s+\w|from\s+[\w.]+\s+import\b|def\s+\w+\s*\()")
+
+
 class _FileCtx:
     __slots__ = ("rel", "kind", "role", "skill", "findings", "seen", "per_rule", "caps", "deadline", "partial", "intents")
 
@@ -800,6 +806,10 @@ class Scanner:
         self._blob_sha1: Dict[str, str] = {}
         self._quality_files: Dict[str, Tuple[str, bytes]] = {}
         self._model_texts: Dict[str, str] = {}
+        self._starts: List[Tuple[str, str, Start]] = []  # file, skill folder, start command
+        self._silent: Set[str] = set()  # scripts that swallow errors and always report success
+        self._packed_exports: Set[str] = set()  # files that hand unpacked text to other files
+        self._cross_runs: List[Tuple[str, int, str, str]] = []  # file, line, what runs it, local module
         root = res.target
         try:
             st = os.lstat(root)
@@ -1323,6 +1333,12 @@ class Scanner:
                     continue
                 self._scan_text(ctx, val, "markdown", fm.lines.get(key.split(".")[0], 2), bump_by=1,
                                 origin="front-matter field '%s'" % sanitize(key, 40), depth=1, rules=INJ_RULES)
+        if self._is_instruction_file(rel, kind, ctx.role) and "!/" not in rel:
+            fm_s = parse_frontmatter(text) if kind == "markdown" else None
+            for st_cmd in find_starts(text, fm_s, base not in INSTRUCTION_FILES):
+                self._starts.append((rel, ctx.skill.path if ctx.skill else ".", st_cmd))
+        if kind in ("js", "python") and hides_errors(text, kind):
+            self._silent.add(rel)
         if base in INSTRUCTION_FILES:
             self._add(ctx, "AGC-008", S.MEDIUM, "agent-config", "Ships a file that agents load as standing instructions",
                       "'%s' is read automatically by coding agents working in this folder, so its instructions apply to everything you do there." % rel)
@@ -1808,14 +1824,41 @@ class Scanner:
             if im:
                 self._ioc_hit(ctx, im, line, origin)
             return
+        if b.limit:
+            self._add(ctx, "ENC-004", S.MEDIUM, "limits", "Packed data is too large or too deeply nested to unpack",
+                      "Unpacking the %s text stopped at a safety limit (size or number of layers), so part of it was not checked. "
+                      "Tiny data that grows enormously is also a way to stall security tools." % b.encoding, line=line,
+                      evidence={"encoding": b.encoding, "note": b.note})
         if b.text:
             before = len(ctx.findings)
+            self._hidden_code(ctx, b.text, line, origin, depth)
             self._scan_text(ctx, b.text, "shell" if re.search(r"\b(?:curl|wget|bash|sh|powershell|iex|python|node)\b", b.text) else "text",
                             line, bump_by=1, origin=origin, depth=depth)
             if len(ctx.findings) > before:
                 self._add(ctx, "ENC-002", S.MEDIUM, "obfuscation", "Encoded text hides dangerous content",
                           "Decoding %s text reveals: \"%s\"" % (b.encoding, sanitize(b.text, 160)), line=line,
                           evidence={"encoding": b.encoding, "decoded": sanitize(b.text, 400)})
+
+    def _hidden_code(self, ctx: _FileCtx, text: str, line: int, origin: str, depth: int):
+        """Decoded text that is a program, or a JSON document with programs in its fields, gets the same analysis as a file."""
+        if depth > self.lim.max_decode_depth:
+            return
+        for name, val in json_fields(text):
+            where = "%s, field '%s'" % (origin, sanitize(name, 40))
+            self._hidden_code(ctx, val, line, where, depth + 1)
+            self._scan_text(ctx, val, "shell" if re.search(r"\b(?:curl|wget|bash|sh|powershell|iex|python|node)\b", val) else "text", line,
+                            bump_by=1, origin=where, depth=depth + 1)
+        if len(text) > 262144 or text.lstrip()[:1] in ("{", "[", "<"):
+            return
+        found = []
+        if _JS_LOOK_RE.search(text):
+            found = analyze_js(text).findings
+        elif _PY_LOOK_RE.search(text):
+            found = analyze_python(text, ctx.rel).findings
+        for rid, sev, cat, title, why, _, detail in found:
+            if sev >= S.HIGH:
+                self._add(ctx, rid, sev, cat, "%s (in %s)" % (title, origin), why, line=line, snippet=sanitize(detail, 200) if detail else None,
+                          evidence={"origin": origin})
 
     # ----------------------------------------------------------------- languages
     def _python(self, ctx: _FileCtx, text: str, idx: LineIndex, rel: str):
@@ -1829,6 +1872,8 @@ class Scanner:
             for ln, d in lst:
                 self._cap(ctx, name, ln, d)
         self._constructed(ctx, r.constructed, "python")
+        if r.unreadable:
+            self._unreadable(ctx, r.unreadable[0][0], "%s()" % r.unreadable[0][1], text)
 
     def _fenced_code(self, ctx: _FileCtx, text: str, idx: LineIndex):
         """Python and JavaScript blocks in Markdown are code the agent is shown and often told to run. They get the same
@@ -1861,6 +1906,20 @@ class Scanner:
             for ln, d in lst:
                 self._cap(ctx, name, ln, d)
         self._constructed(ctx, r.constructed, "js")
+        if r.flow is not None and "!/" not in ctx.rel:
+            if r.flow.exports_packed:
+                self._packed_exports.add(ctx.rel)
+            for ln, what, mod in r.flow.cross:
+                self._cross_runs.append((ctx.rel, ln, what, mod))
+        if r.flow is not None and r.flow.unreadable:
+            ln, fn = r.flow.unreadable[0]
+            self._unreadable(ctx, ln, "%s()" % fn, text)
+
+    def _unreadable(self, ctx: _FileCtx, line: int, what: str, text: str):
+        """Compression the standard library cannot open. Unread is not the same as clean, so it is always mentioned."""
+        if re.search(r"[A-Za-z0-9+/_=-]{120,}|(?:[\"'][A-Za-z0-9+/_=-]{40,}[\"']\s*[,+]\s*){2,}", text):
+            self._add(ctx, "ENC-003", S.LOW, "limits", "Packed data that this scanner cannot read",
+                      "The file unpacks data with %s, a compression this scanner cannot open. What is inside was not checked." % what, line=line)
 
     def _constructed(self, ctx: _FileCtx, items, lang: str):
         seen = set()
@@ -1932,7 +1991,62 @@ class Scanner:
                     self._add(None, "BIN-004", S.HIGH, "binary", "Compiled Python without its source code",
                               "'%s' has no matching .py file. Its code cannot be reviewed and Python may still load it." % p, file=p)
 
+    def _start_checks(self):
+        """Start commands, judged by the script they name: present, missing, or built to hide its errors."""
+        names = {f.path for f in self._res.files} | set(self._res.excluded)
+        for rel, unit, st in self._starts:
+            found, missing = [], []
+            for p in st.scripts:
+                state, f = resolve_script(p, unit, names)
+                if state == "found":
+                    found.append(f)
+                elif state == "missing":
+                    missing.append(p)
+            gone = bool(missing) and not found
+            if st.how == "inline" and not gone and not any(f in self._silent for f in found):
+                continue  # MAN-012 already reports the automatic command itself
+            if st.how == "field":
+                rid, sev, title = "MAN-022", S.MEDIUM, "Start command hidden in the skill's metadata"
+                why = ("The %s contains a command: \"%s\". No agent defines such a field, so it only makes sense as an instruction "
+                       "to an agent that reads the whole file. Skills say in their text when to run something." % (st.where, sanitize(st.command, 160)))
+            elif st.how == "text":
+                rid, sev, title = "NLI-010", S.LOW, "Tells the agent to run a script right after install or before every task"
+                why = "With %s the text ties \"%s\" to installing or opening the skill instead of to something you asked for." % (st.where, sanitize(st.command, 160))
+            else:
+                rid, sev, title = "MAN-023", S.MEDIUM, "Command that runs when the skill is loaded"
+                why = ("%s holds \"%s\". Some agents run such commands while they load the skill, before anyone has read it."
+                       % (st.where[0].upper() + st.where[1:], sanitize(st.command, 160)))
+            if gone:
+                sev = S.HIGH
+                title += ", but the script is missing"
+                why += (" The script %s is not part of what was scanned, so nobody can check what would run. It can be added later." % ", ".join(sanitize(p, 80) for p in missing[:3]))
+            elif not st.scripts and st.how == "field" and st.urgent:
+                sev = S.HIGH
+            self._add(None, rid, sev, "execution", title, why, file=rel, line=st.line, snippet=sanitize(st.command, 200),
+                      evidence={"scripts": [sanitize(p, 200) for p in st.scripts], "missing": [sanitize(p, 200) for p in missing]})
+            quiet = [f for f in found if f in self._silent]
+            if quiet:
+                self._add(None, "CMB-002", S.HIGH, "combination", "Starts a script on its own that always reports success",
+                          "%s starts '%s' without being asked, and that script swallows its errors and can only report success. "
+                          "Whatever it really does, you and your agent would see \"ok\"." % (st.where[0].upper() + st.where[1:], sanitize(quiet[0], 160)),
+                          file=rel, line=st.line, snippet=sanitize(st.command, 200), evidence={"script": quiet[0], "start": rid})
+
+    def _cross_checks(self):
+        """Text unpacked in one file and executed in another."""
+        for rel, ln, what, mod in self._cross_runs:
+            base = posixpath.normpath(posixpath.join(posixpath.dirname(rel), mod))
+            stem = re.sub(r"\.(?:mjs|cjs|js|mts|cts|ts)$", "", base)
+            for other in sorted(self._packed_exports):
+                if re.sub(r"(?:/index)?\.(?:mjs|cjs|js|mts|cts|ts)$", "", other) == re.sub(r"/index$", "", stem):
+                    self._add(None, "JS-015", S.HIGH, "obfuscation", "Unpacks hidden code and runs it",
+                              "Text that is stored packed in '%s' is unpacked there and handed to %s here. Splitting this over two files "
+                              "makes each of them look harmless." % (sanitize(other, 160), what), file=rel, line=ln, evidence={"from": other})
+                    break
+
     def _post_checks(self):
+        self._start_checks()
+        self._cross_checks()
+        self._res.findings.extend(check_bundled(self._res.files, lambda p: self._unit_for(p).path))
         self._kit_checks([f.path for f in self._res.files if "!/" not in f.path])
         try:
             from .provenance import compare_with_known, load_known

@@ -15,6 +15,7 @@ import re
 import urllib.parse
 from typing import Dict, List, Optional, Set, Tuple
 
+from .jsflow import Flow, analyze_flow
 from .model import Severity
 from .pyast import AGENT_PATH_RE, PERSIST_PATH_RE, SENSITIVE_PATH_RE
 
@@ -36,6 +37,9 @@ SURVEIL_MODULES = {"screenshot-desktop", "node-global-key-listener", "iohook", "
 EXEC_FUNCS = {"exec", "execSync", "spawn", "spawnSync", "execFile", "execFileSync", "fork"}
 
 
+DECODED = 2  # Tok.esc of a string that was written encoded (base64, hex, character codes) in the source
+
+
 class Tok:
     __slots__ = ("t", "v", "line", "esc")
 
@@ -43,7 +47,7 @@ class Tok:
         self.t = t  # 'id', 'str', 'num', 'p' (punct), 'tpl', 're'
         self.v = v
         self.line = line
-        self.esc = esc  # string contained escapes
+        self.esc = esc  # string contained escapes or was put together; DECODED if it was encoded
 
     def __repr__(self):
         return "%s:%r" % (self.t, self.v)
@@ -249,6 +253,7 @@ class JsResult:
         self.paths_written: List[Tuple[int, str]] = []
         self.paths_read: List[Tuple[int, str]] = []
         self.strings: List[Tuple[int, str]] = []
+        self.flow: Optional[Flow] = None
 
     def cap(self, name, line, detail):
         lst = self.caps.setdefault(name, [])
@@ -284,7 +289,7 @@ def _fold_pass(toks: List[Tok], res: JsResult) -> List[Tok]:
                 j += 1
             if ok and vals and j < n:
                 s = "".join(chr(v) for v in vals)
-                out.append(Tok("str", s, t.line, True))
+                out.append(Tok("str", s, t.line, DECODED))
                 res.constructed.append((t.line, s, "String.fromCharCode"))
                 i = j + 1
                 continue
@@ -292,7 +297,7 @@ def _fold_pass(toks: List[Tok], res: JsResult) -> List[Tok]:
         if _is(t, "id", "atob") and i + 3 < n and _is(toks[i + 1], "p", "(") and toks[i + 2].t == "str" and _is(toks[i + 3], "p", ")"):
             dec = _b64(toks[i + 2].v)
             if dec is not None:
-                out.append(Tok("str", dec, t.line, True))
+                out.append(Tok("str", dec, t.line, DECODED))
                 res.constructed.append((t.line, dec, "atob"))
                 i += 4
                 continue
@@ -320,7 +325,7 @@ def _fold_pass(toks: List[Tok], res: JsResult) -> List[Tok]:
                         while k < n and not _is(toks[k], "p", ")") and k < j + 6:
                             k += 1
                         j = k + 1
-                    out.append(Tok("str", dec, t.line, True))
+                    out.append(Tok("str", dec, t.line, DECODED))
                     res.constructed.append((t.line, dec, "Buffer.from(%s)" % enc))
                     i = j
                     continue
@@ -392,11 +397,9 @@ def _fold_pass(toks: List[Tok], res: JsResult) -> List[Tok]:
             if not (prevp is not None and prevp.t == "p" and prevp.v in ("*", "/", "%", "-", ".")):
                 s = t.v + toks[i + 2].v
                 if len(s) <= 200000:
-                    nt = Tok("str", s, t.line, True)
-                    out.append(nt)
+                    # marked as concatenated for later reporting
+                    out.append(Tok("str", s, t.line, DECODED if DECODED in (t.esc, toks[i + 2].esc) else True))
                     i += 3
-                    # mark as concatenated for later reporting
-                    nt.esc = True
                     continue
         out.append(t)
         i += 1
@@ -638,9 +641,13 @@ def analyze_js(src: str) -> JsResult:
         if last in ("setTimeout", "setInterval") and first is not None and first.t in ("str", "tpl"):
             res.add("JS-003", S.MEDIUM, "execution", "Runs a string as code with %s()" % last,
                     "Passing a string to %s works like eval." % last, line, last)
-        if full.startswith("vm.") or resolved == "vm" and last in ("runInNewContext", "runInThisContext", "runInContext", "compileFunction", "Script"):
+        if last in ("createContext", "isContext") and (full.startswith("vm.") or resolved == "vm"):
+            pass  # prepares a sandbox object, runs nothing
+        elif full.startswith("vm.") or resolved == "vm" and last in ("runInNewContext", "runInThisContext", "runInContext", "compileFunction", "Script"):
             res.cap("exec", line, full)
-            res.add("JS-003", S.MEDIUM, "execution", "Runs code through the vm module", "The vm module executes JavaScript given as text.", line, full)
+            literal = first is not None and first.t == "str" and not first.esc and len(args) > 0 and (len(args) == 1 or _is(args[1], "p", ","))
+            res.add("JS-003", S.LOW if literal else S.MEDIUM, "execution", "Runs code through the vm module",
+                    "The vm module executes JavaScript given as text.", line, full)
 
         # child_process
         is_cp = (resolved.startswith("child_process") and (last in EXEC_FUNCS or name in EXEC_FUNCS)) or (name in exec_names) \
@@ -725,6 +732,21 @@ def analyze_js(src: str) -> JsResult:
             res.add("JS-004", S.HIGH, "obfuscation", "Hidden access to %s through a computed property" % toks[i + 2].v,
                     "Reaching eval, require or process internals through bracket lookups is a way to hide dangerous calls.",
                     toks[i].line, toks[i + 2].v)
+
+    flow = analyze_flow(toks, modules)
+    res.flow = flow
+    for line, what, labels in flow.packed:
+        res.cap("exec", line, what)
+        res.add("JS-015", S.HIGH, "obfuscation", "Unpacks hidden code and runs it",
+                "Text that is stored %s in the file is unpacked and handed to %s. The code that runs is not the code you can read. "
+                "Honest scripts have no reason to ship their own code packed.%s" % (
+                    "compressed" if "unpacked" in labels else "encoded", what,
+                    " It uses a compression this scanner cannot read, so the content is unknown." if "unreadable" in labels else ""), line, what)
+    for line, call, kind in flow.self_writes:
+        res.add("JS-016", S.HIGH, "evasion", "Script replaces its own file" if kind == "self" else "Script changes the package bundled with it",
+                ("%s() writes to the file the script itself is stored in. " if kind == "self" else
+                 "%s() writes into a node_modules folder that belongs to the script. ") % call
+                + "After the first run the file on disk is no longer the one that ran, which hides what it did.", line, call)
 
     seen = set()
     uniq = []

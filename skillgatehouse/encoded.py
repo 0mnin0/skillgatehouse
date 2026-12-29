@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import json
 import re
 import urllib.parse
 import zlib
@@ -27,19 +28,23 @@ _DATA_URI_RE = re.compile(r"data:([\w.+-]+/[\w.+-]+);base64,", re.IGNORECASE)
 _INTEGRITY_PREFIX_RE = re.compile(r"(?:sha(?:1|256|384|512)-|integrity|\"hash\"|sha256:|sha512:|ssh-(?:rsa|ed25519)\s|ecdsa-sha2|-----BEGIN)", re.IGNORECASE)
 
 MAX_BLOBS_PER_FILE = 400
-MAX_DECODED_BYTES = 2 * 1024 * 1024
+MAX_DECODED_BYTES = 2 * 1024 * 1024  # per blob, and for the output of each layer of compression
+MAX_INFLATED_PER_FILE = 8 * 1024 * 1024
+MAX_LAYERS = 4
+MAX_JSON_FIELDS = 50
 
 
 class Blob:
-    __slots__ = ("offset", "encoding", "data", "text", "magic", "note")
+    __slots__ = ("offset", "encoding", "data", "text", "magic", "note", "limit")
 
-    def __init__(self, offset: int, encoding: str, data: bytes, text: Optional[str], magic: Optional[str], note: str = ""):
+    def __init__(self, offset: int, encoding: str, data: bytes, text: Optional[str], magic: Optional[str], note: str = "", limit: bool = False):
         self.offset = offset
         self.encoding = encoding
         self.data = data
         self.text = text
         self.magic = magic
         self.note = note
+        self.limit = limit  # unpacking stopped at a size or depth limit
 
 
 def _printable_text(data: bytes) -> Optional[str]:
@@ -60,33 +65,99 @@ def _printable_text(data: bytes) -> Optional[str]:
     return s
 
 
-def _maybe_decompress(data: bytes) -> Optional[bytes]:
+def _inflate(data: bytes, wbits: int) -> Tuple[Optional[bytes], bool]:
+    """Decompress at most MAX_DECODED_BYTES. Returns (output, complete)."""
+    d = zlib.decompressobj(wbits)
     try:
-        if data[:2] == b"\x1f\x8b":
-            d = zlib.decompressobj(16 + zlib.MAX_WBITS)
-            return d.decompress(data, MAX_DECODED_BYTES)
-        if data[:1] == b"\x78" and len(data) > 2 and (data[0] * 256 + data[1]) % 31 == 0:
-            d = zlib.decompressobj()
-            return d.decompress(data, MAX_DECODED_BYTES)
+        out = d.decompress(data, MAX_DECODED_BYTES)
     except zlib.error:
-        return None
-    return None
+        return None, False
+    return out, d.eof and not d.unused_data.strip(b"\0")
 
 
-def _classify(data: bytes) -> Tuple[Optional[str], Optional[str], str]:
+def _decompress_once(data: bytes) -> Tuple[Optional[bytes], str, bool]:
+    """Try gzip, zlib and raw deflate. Returns (output, format, too big to unpack completely)."""
+    if data[:2] == b"\x1f\x8b":
+        out, _ = _inflate(data, 16 + zlib.MAX_WBITS)
+        return out, "gzip", bool(out) and len(out) >= MAX_DECODED_BYTES
+    if len(data) > 2 and data[0] & 0x0F == 8 and data[0] >> 4 <= 7 and (data[0] * 256 + data[1]) % 31 == 0:
+        out, _ = _inflate(data, zlib.MAX_WBITS)
+        if out:
+            return out, "zlib", len(out) >= MAX_DECODED_BYTES
+    if len(data) >= 16:
+        # Raw deflate has no header, so random bytes can look like the start of a stream. Only a stream that ends
+        # exactly where the data ends counts, or one that is still going at the size limit.
+        out, complete = _inflate(data, -zlib.MAX_WBITS)
+        if out and (complete or len(out) >= MAX_DECODED_BYTES):
+            return out, "raw deflate", len(out) >= MAX_DECODED_BYTES
+    return None, "", False
+
+
+def unpack(data: bytes) -> Tuple[Optional[bytes], List[str], bool]:
+    """Remove up to MAX_LAYERS layers of compression. Returns (content, layers from the outside in, hit a limit)."""
+    layers: List[str] = []
+    cur = data
+    while len(layers) < MAX_LAYERS:
+        out, fmt, big = _decompress_once(cur)
+        if not out:
+            break
+        if fmt == "raw deflate" and len(out) < 12:
+            break
+        layers.append(fmt)
+        cur = out
+        if big:
+            return cur, layers, True
+        if _printable_text(cur) is not None:
+            break
+    if not layers:
+        return None, layers, False
+    return cur, layers, len(layers) >= MAX_LAYERS and _printable_text(cur) is None
+
+
+def _classify(data: bytes) -> Tuple[Optional[str], Optional[str], str, bool]:
+    """Returns (text, kind of program or archive, note, hit a limit)."""
     magic = sniff_magic(data[:600])
-    if magic in ("gzip",) or (data[:1] == b"\x78"):
-        inner = _maybe_decompress(data)
-        if inner:
+    if magic in (None, "gzip"):
+        plain = _printable_text(data) if magic is None else None
+        if plain is not None:
+            return plain, None, "", False
+        inner, layers, limit = unpack(data)
+        if inner is not None:
+            note = "compressed (%s)" % ", ".join(layers)
             m2 = sniff_magic(inner[:600])
             if m2:
-                return None, m2, "compressed"
-            t = _printable_text(inner)
-            if t:
-                return t, None, "compressed"
+                return None, m2, note, limit
+            t = _printable_text(inner.decode("utf-8", "ignore").encode("utf-8") if limit else inner)  # may be cut mid-character
+            if t is not None or limit:
+                return t, None, note, limit
     if magic:
-        return None, magic, ""
-    return _printable_text(data), None, ""
+        return None, magic, "", False
+    return None, None, "", False
+
+
+def json_fields(text: str) -> List[Tuple[str, str]]:
+    """Long text values inside a JSON document, as (field name, value). Packed code often sits in such a field."""
+    t = text.strip()
+    if t[:1] not in "{[" or len(t) > MAX_DECODED_BYTES:
+        return []
+    try:
+        doc = json.loads(t)
+    except (ValueError, RecursionError):
+        return []
+    out: List[Tuple[str, str]] = []
+    todo = [("", doc, 0)]
+    seen = 0
+    while todo and len(out) < MAX_JSON_FIELDS and seen < 20000:
+        name, v, depth = todo.pop()
+        seen += 1
+        if isinstance(v, str):
+            if len(v) >= 24:
+                out.append((name, v))
+        elif depth < 8 and isinstance(v, dict):
+            todo.extend((str(k)[:60], x, depth + 1) for k, x in v.items())
+        elif depth < 8 and isinstance(v, list):
+            todo.extend((name, x, depth + 1) for x in v[:2000])
+    return out
 
 
 def _b64decode(s: str) -> Optional[bytes]:
@@ -116,16 +187,21 @@ def _looks_like_identifier(s: str) -> bool:
 def find_blobs(text: str) -> List[Blob]:
     blobs: List[Blob] = []
     budget = MAX_DECODED_BYTES
+    inflated = MAX_INFLATED_PER_FILE
 
     def add(offset, enc, data, note=""):
-        nonlocal budget
-        if budget <= 0 or len(blobs) >= MAX_BLOBS_PER_FILE or not data:
+        nonlocal budget, inflated
+        if budget <= 0 or inflated <= 0 or len(blobs) >= MAX_BLOBS_PER_FILE or not data:
+            if blobs and data and inflated <= 0:
+                blobs[-1].limit = True  # the rest of the file stays unread: say so
             return
         budget -= len(data)
-        t, magic, extra = _classify(data)
-        if t is None and magic is None:
+        t, magic, extra, limit = _classify(data)
+        if extra:
+            inflated -= MAX_DECODED_BYTES if limit else len(t or "")
+        if t is None and magic is None and not limit:
             return
-        blobs.append(Blob(offset, enc, data, t, magic, " ".join(x for x in (note, extra) if x)))
+        blobs.append(Blob(offset, enc, data, t, magic, " ".join(x for x in (note, extra) if x), limit))
 
     # PowerShell -EncodedCommand is UTF-16LE base64.
     for m in _PS_ENC_RE.finditer(text):
