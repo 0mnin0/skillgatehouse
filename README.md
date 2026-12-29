@@ -6,7 +6,7 @@ Check AI agent skills, plugins, hooks and MCP configs before you install them. s
 - **No dependencies.** Python 3.9 or newer, standard library only.
 - **Private.** Works offline. No telemetry. GitHub is contacted only when you pass `--online`, and without a token unless you name one explicitly.
 
-> **0.1 preview.** This is an early version. Expect missed attacks and some false alarms. Reviews, bug reports and false-alarm reports are very welcome: please open an issue. Report security problems privately, see [SECURITY.md](SECURITY.md).
+> **Early version (0.2).** What changed is in [CHANGELOG.md](CHANGELOG.md). Expect missed attacks and some false alarms. Reviews, bug reports and false-alarm reports are very welcome: please open an issue. Report security problems privately, see [SECURITY.md](SECURITY.md).
 
 ## Why
 
@@ -33,7 +33,7 @@ There is no install script to pipe into a shell, and there never will be.
 ## What you get
 
 ```
-skillgatehouse 0.1.0 - scan of ./pdf-pro
+skillgatehouse 0.2.0 - scan of ./pdf-pro
 
 Result: RED - do not install
 Files checked: 12   Findings: 1 critical, 2 high
@@ -63,12 +63,20 @@ Exit codes: `0` ok, `1` the result reached `--fail-on` (default `red`), `2` the 
 | `install SOURCE` | Copy to a private quarantine folder, scan that copy, then install exactly what was scanned |
 | `verify` | Compare installed skills with the lockfile (SHA-256 per file) |
 | `update NAME` | Fetch the new version and review only what changed |
-| `provenance SOURCE` | Is this a copy or a modified fork of a known skill? Repository and account age, stars |
+| `provenance SOURCE` | Is this a copy or a modified fork of a known skill? With `--online`: repository and account age, stars, and scripts or start commands that were added after a skill was published |
 | `mcp` | Run as an MCP server (read-only tools) |
 | `rules` | List every rule with its explanation |
 | `hash PATH` | SHA-256 of a file, or of every file in a folder plus a tree hash |
 
 `SOURCE` is a local folder or `github:OWNER/REPO[/PATH][@REF]` (needs `--online`).
+
+### Install a fixed commit, and use `update`
+
+A skill can be clean on the day it is published and get its script an hour later. A scan only covers the files it saw. So:
+
+- Install a fixed commit, not a branch: `install github:OWNER/REPO/PATH@<full commit ID> --online`.
+- Before every update, run `update NAME`. It shows what changed since the version you checked, and stops if the new version is RED.
+- Before the first install from an unknown author, run `provenance github:OWNER/REPO --online`.
 
 ### Optional extra stages (off by default)
 
@@ -104,7 +112,9 @@ With `--mode auto` (the default), GREEN installs, YELLOW asks you, RED is blocke
 | Exfiltration endpoints | config files whose URL is a known webhook, paste or tunnel service; raw connections to fixed public IP addresses |
 | Supply chain | package archives installed from unknown servers, scripts that point npm or pip at another registry, password-protected archives, hard-coded API keys and private keys |
 | Hidden instructions | prompt injection in SKILL.md and every companion file, including files loaded later; instructions to hide actions from you; HTML comments, hidden elements, whitespace padding; English and other languages |
-| Obfuscation | base64, hex and escape sequences are decoded and checked again; strings built from pieces, character codes or reversed text are reassembled |
+| Start commands | commands the agent is told to run on install, on opening or before every task: in front matter, on `!` lines, in SKILL.md, `CLAUDE.md`, `AGENTS.md`, `.cursorrules` and `.windsurfrules`; worse if the script is missing or hides its errors |
+| Bundled packages | `node_modules` inside a skill; code in packages that have none in the original; code that replaces its own file |
+| Obfuscation | base64, hex, escape sequences and compressed text (several layers, also inside JSON) are decoded and checked again; packed text that is executed; strings built from pieces, character codes or reversed text are reassembled |
 | Code analysis | Python with the standard `ast` module; JavaScript and TypeScript with a tokenizer and constant folding |
 | Unicode tricks | invisible characters, tag characters, bidirectional controls, look-alike letters |
 | Binaries | file type by magic bytes, not by extension: executables disguised as images, files that are two formats at once (for example a PDF that is also a ZIP), archives (checked in memory, including entries that some unpackers read differently), pickles, compiled Python without source |
@@ -169,10 +179,13 @@ Please read these before you rely on the result.
 - **GREEN is not a guarantee.** This is a static scanner. A determined attacker can write something it does not recognise, especially instructions phrased in ordinary language. Read what you install.
 - **Natural-language attacks are hard.** The scanner catches common patterns of hidden instructions, but it cannot understand intent. The skill asks your agent to add a local review of the description against the capabilities; that review is not perfect either.
 - **Repositories (stage 2) get a focused check, not a full code audit.** For an application you clone and run, skillgatehouse looks at install-time hooks, bundled binaries, hidden instructions in the docs and provenance. It does not replace a full static analysis tool such as Semgrep, CodeQL or Snyk.
+- **Bundled packages are compared with a short list.** Added code is recognised only in packages known to contain none. Changes inside an ordinary bundled package are not compared with its original.
 - **Provenance needs data.** Copy detection compares against the skills listed in `skillgatehouse/data/known_skills.json` and, with `--online`, against GitHub. Unknown originals cannot be recognised.
 - **It looks for hostile behaviour, not for bugs.** Weaknesses in a skill's own code, such as SQL injection, unchecked file paths or endless loops, do not change the traffic light. The optional `--quality` stage lists common ones separately; it is not a full code audit.
 - **Many malicious skills hide the payload in a script that is fetched or written later.** If the harmful part is not in the files you scan, a static scanner cannot see it. See the measured results below: on skills from sources it was not tuned on, most malicious samples were not RED.
 - **Time limits are enforced by a timer on macOS and Linux.** On Windows, and when the scanner runs outside the main thread, only the checks between files and archive entries apply.
+- **Code that is loaded or changed later stays invisible.** A script can fetch its harmful part when it runs, and a repository can change after the scan. `provenance --online` reports what was added since a skill was published, but it relies on the Git history, which the owner of a repository can rewrite. It looks at the first eight skills of a repository.
+- **Not everything packed can be unpacked.** Brotli, encryption and home-made encodings are not read. A loader that is built differently enough from known ones can be missed; the look-alike results below do not change that.
 - **Indicator lists age.** `iocs.json` contains what was published at release time.
 - **No repository is tamper-proof**, including this one. Releases will be built reproducibly, checksummed and attested so you can check what you run; until the first signed release, pin the commit you use.
 
