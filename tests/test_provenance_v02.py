@@ -1,6 +1,7 @@
 """Name copies and skills that change after publication. No network: GitHub answers come from a dictionary."""
 import json
 import unittest
+from urllib.parse import urlsplit
 
 import lookalikes as L
 from _util import ScanCase
@@ -22,7 +23,7 @@ class FakeHub:
     def __call__(self, url, headers, limit):
         self.calls.append(url)
         path = url.split("/", 3)[3]
-        if "raw.githubusercontent.com" in url:
+        if urlsplit(url).hostname == "raw.githubusercontent.com":
             _, _, commit, rel = path.split("/", 3)
             return 200, self.trees[commit][rel].encode()
         if "/commits?" in path:
@@ -88,7 +89,7 @@ class AddedLater(unittest.TestCase):
         tree = {"skills/s%02d/SKILL.md" % i: L.skill("s%02d" % i) for i in range(30)}
         _, info, hub = self.check(tree, tree)
         self.assertEqual((info["history"]["skills_checked"], info["history"]["skills_total"]), (8, 30))
-        self.assertLess(sum("api.github.com" in u for u in hub.calls), 20)
+        self.assertLess(sum(urlsplit(u).hostname == "api.github.com" for u in hub.calls), 20)
 
 
 class NameCopies(ScanCase):
