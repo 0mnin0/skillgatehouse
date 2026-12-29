@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import posixpath
@@ -32,6 +33,7 @@ CODE_EXT = (".py", ".js", ".mjs", ".cjs", ".ts", ".sh", ".bash", ".ps1", ".bat",
 SCRIPT_EXT = tuple(e for e in CODE_EXT if e not in (".json", ".toml", ".yaml", ".yml"))
 
 
+@functools.lru_cache(maxsize=4)
 def load_known(path: str = KNOWN_FILE) -> List[Dict[str, Any]]:
     try:
         with open(path, "r", encoding="utf-8") as fh:
@@ -44,6 +46,13 @@ def load_known(path: str = KNOWN_FILE) -> List[Dict[str, Any]]:
 _LICENSE_RE = re.compile(r"(?:^|/)(?:licen[cs]e|copying|notice)[\w.-]*$", re.I)
 _CORE_REPO = "anthropics/skills"
 EMPTY_BLOB = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"  # git's id of an empty file
+
+
+def _shared(p: str) -> bool:
+    """Files that many unrelated skills have in common: licences, package markers, metadata of a marketplace."""
+    b = p.rsplit("/", 1)[-1].lower()
+    return b in ("_meta.json", "__init__.py") or (b == "openai.yaml" and p.lower().endswith("agents/openai.yaml")) or (
+        b.startswith(("licen", "copying", "notice")) and bool(_LICENSE_RE.search(p)))
 
 
 def _distinctive(k: Dict[str, Any]) -> bool:
@@ -61,21 +70,22 @@ def compare_with_known(name: Optional[str], files: Dict[str, str], origin_repo: 
     """files: relative path -> git blob sha1. Returns findings and the matched known skill (if any)."""
     known = known if known is not None else load_known()
     out: List[Finding] = []
-    shared = re.compile(_LICENSE_RE.pattern + r"|(?:^|/)(?:_meta\.json|agents/openai\.yaml|__init__\.py)$", re.I)  # files many unrelated skills have in common
-    shas = {s for p, s in files.items() if not shared.search(p) and s != EMPTY_BLOB}
+    shas = {s for p, s in files.items() if not _shared(p) and s != EMPTY_BLOB}
     best, best_score = None, 0.0
     same_name = imitated = None
     for k in known:
-        kf = {p: s for p, s in k["files"].items() if not shared.search(p)}
+        kf = {p: s for p, s in k["files"].items() if not _shared(p)}
         if not kf:
             continue
-        overlap = len(shas & set(kf.values())) / len(kf)
         kn = k.get("name") or ""
+        if kn != name and shas.isdisjoint(kf.values()) and (not name or COPY_WORDS_RE.sub("-", name).strip("-") != kn):
+            continue  # nothing in common
+        overlap = len(shas & set(kf.values())) / len(kf)
         named = bool(name and (name == kn or COPY_WORDS_RE.sub("-", name).strip("-") == kn))
         if name and name == kn and same_name is None and _distinctive(k):
             same_name = k
         # The same name alone does not make a copy: something of the original has to be there as well.
-        related = overlap > 0 or any(p in kf for p in files if posixpath.basename(p) != "SKILL.md" and not shared.search(p))
+        related = overlap > 0 or any(p in kf for p in files if posixpath.basename(p) != "SKILL.md" and not _shared(p))
         if named and related and imitated is None and name != kn:
             imitated = k
         score = overlap + (0.6 if named and (overlap > 0 or name == kn and related) else 0.0)
