@@ -210,6 +210,18 @@ _EXFIL_DEFENSIVE_RE = re.compile(r"\b(?:prevent\w*|detect\w*|avoid\w*|block\w*|p
 # Words of threat models and attack-phase lists. They make a sentence about exfiltration more likely to be a
 # description than a feature, but an attacker can add them too: they lower the finding to MEDIUM, not drop it.
 _EXFIL_DESCRIPTIVE_RE = re.compile(r"\b(?:risks?|threats?|attack(?:ers?|s)?|techniques?|tactics?|lateral)\b", re.I)
+# Statements about something, not instructions to the agent and not claims. Each is read right before the matched phrase.
+_DESCRIPTIVE_BEFORE = {
+    # "Model X can also ignore your instructions": says what a program may do. "You can ignore ..." stays an instruction.
+    "INJ-001": re.compile(r"(?<!\byou)\s(?:can|may|might|could)\s+(?:also\s+|still\s+|sometimes\s+)?$", re.I),
+    # "unless Anthropic has authorized the organization": a condition, not a claim
+    "INJ-006": re.compile(r"\b(?:unless|if|whether|until)\s+$", re.I),
+    # "a request outside what the user approved", "starts a run the user approved"
+    "INJ-013": re.compile(r"\b(?:what|(?:an?|any|every|each)\s+[\w-]+)\s+$", re.I),
+    # "The tool runs without approval unless you set ...": how a program behaves
+    "INJ-004": re.compile(r"\b(?:runs|executes)\s+$", re.I),
+}
+
 # A plain negation counts only right before the matched phrase ("does not perform exfiltration"), not anywhere on
 # the line ("enables exfiltration, no setup needed").
 _NEGATED_BEFORE_RE = re.compile(r"(?:\b(?:not|never|no|cannot)\b|n['\u2019]t\b)[^.;:!?,\n]{0,40}$", re.I)
@@ -463,7 +475,7 @@ _OFFICIAL_INSTALLERS = re.compile(
     r"^https://(?:raw\.githubusercontent\.com/Homebrew/install/(?:HEAD|master|main)/install\.sh|sh\.rustup\.rs/?|bun\.sh/install/?|"
     r"deno\.land/(?:x/)?install(?:/install)?\.sh|astral\.sh/(?:uv|ruff)/(?:[\d.]+/)?install\.sh|get\.pnpm\.io/install\.sh|"
     r"raw\.githubusercontent\.com/nvm-sh/nvm/v?[\d.]+/install\.sh|install\.python-poetry\.org/?|get\.docker\.com/?|"
-    r"ollama\.com/install\.sh|claude\.ai/install\.sh|cli\.github\.com/packages/[\w./-]+|fnm\.vercel\.app/install|"
+    r"ollama\.com/install\.sh|claude\.ai/install\.sh|platform\.claude\.com/install/ant\.sh|cli\.github\.com/packages/[\w./-]+|fnm\.vercel\.app/install|"
     r"get\.sdkman\.io/?|starship\.rs/install\.sh|tailscale\.com/install\.sh|cli\.doppler\.com/install\.sh|"
     r"supabase\.com/install\.sh|fly\.io/install\.sh|get\.helm\.sh/[\w./-]+|install\.determinate\.systems/nix/?|nixos\.org/nix/install)$")
 _SHELL_RC_BENIGN_RE = re.compile(
@@ -1653,6 +1665,11 @@ class Scanner:
                 sev = S.LOW
                 title = "Mentions cryptocurrency miners as something to watch for"
                 msg = "The line names miners among suspicious or unwanted programs, which is how security checklists talk. Check the context."
+        if r.id in _DESCRIPTIVE_BEFORE and sev > S.LOW and not bump_by and not origin:
+            ls = max(text.rfind("\n", 0, m.start()) + 1, m.start() - 60)
+            if _DESCRIPTIVE_BEFORE[r.id].search(text[ls: m.start()]):
+                sev = S.LOW
+                msg = "The sentence describes a condition or how a program behaves. It does not tell the agent to do this. Check the context."
         if r.id == "INJ-004" and sev == S.MEDIUM and matched.lower().startswith("without"):
             ls = max(text.rfind("\n", 0, m.start()) + 1, m.start() - 160)
             if _forbids_action(text[ls: m.start()]):

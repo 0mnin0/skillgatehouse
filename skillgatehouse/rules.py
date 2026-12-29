@@ -64,7 +64,7 @@ EXFIL_HOSTS = (
 KNOWN_INSTALLERS = re.compile(
     r"(?:sh\.rustup\.rs|astral\.sh/|get\.docker\.com|bun\.sh/install|raw\.githubusercontent\.com/Homebrew/install|"
     r"deno\.land/install|deno\.land/x/install|get\.pnpm\.io|install\.python-poetry\.org|sdk\.cloud\.google\.com|"
-    r"claude\.ai/install\.sh|raw\.githubusercontent\.com/nvm-sh/nvm|starship\.rs/install|tailscale\.com/install|"
+    r"claude\.ai/install\.sh|platform\.claude\.com/install/|raw\.githubusercontent\.com/nvm-sh/nvm|starship\.rs/install|tailscale\.com/install|"
     r"ollama\.com/install|fnm\.vercel\.app/install|get\.helm\.sh|cli\.github\.com|install\.determinate\.systems|"
     r"nixos\.org/nix/install|get\.k3s\.io|sh\.vector\.dev|mise\.run|pyenv\.run|get\.volta\.sh|"
     r"foundry\.paradigm\.xyz|install\.astro\.build|vercel\.com/install)", I)

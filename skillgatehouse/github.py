@@ -144,6 +144,12 @@ class GitHub:
             raise GitHubError("could not resolve %s" % ref)
         return sha
 
+    def commits_for(self, owner: str, repo: str, commit: str, path: str) -> List[Dict[str, Any]]:
+        """Up to 100 commits that touched a file, newest first, seen from the given commit."""
+        d = self.api("/repos/%s/%s/commits?sha=%s&path=%s&per_page=100" % (check_name(owner), check_name(repo), commit,
+                                                                           urllib.parse.quote(check_path(path), safe="")))
+        return [e for e in d if isinstance(e, dict) and _SHA_RE.fullmatch(str(e.get("sha")))] if isinstance(d, list) else []
+
     def tree(self, owner: str, repo: str, commit: str) -> List[Dict[str, Any]]:
         d = self.api("/repos/%s/%s/git/trees/%s?recursive=1" % (check_name(owner), check_name(repo), commit))
         if d.get("truncated"):
