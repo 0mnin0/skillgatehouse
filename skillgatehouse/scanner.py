@@ -820,7 +820,7 @@ class Scanner:
         self._model_texts: Dict[str, str] = {}
         self._starts: List[Tuple[str, str, Start]] = []  # file, skill folder, start command
         self._silent: Set[str] = set()  # scripts that swallow errors and always report success
-        self._packed_exports: Set[str] = set()  # files that hand unpacked text to other files
+        self._packed_exports: Dict[str, Set[str]] = {}  # files that hand unpacked text to other files
         self._cross_runs: List[Tuple[str, int, str, str]] = []  # file, line, what runs it, local module
         root = res.target
         try:
@@ -1924,8 +1924,8 @@ class Scanner:
                 self._cap(ctx, name, ln, d)
         self._constructed(ctx, r.constructed, "js")
         if r.flow is not None and "!/" not in ctx.rel:
-            if r.flow.exports_packed:
-                self._packed_exports.add(ctx.rel)
+            if r.flow.exports:
+                self._packed_exports[ctx.rel] = r.flow.exports
             for ln, what, mod in r.flow.cross:
                 self._cross_runs.append((ctx.rel, ln, what, mod))
         if r.flow is not None and r.flow.unreadable:
@@ -2017,7 +2017,7 @@ class Scanner:
                 state, f = resolve_script(p, unit, names)
                 if state == "found":
                     found.append(f)
-                elif state == "missing":
+                elif state == "missing" and not (st.how == "text" and "/" not in p):  # a bare name can be a file of the user's project
                     missing.append(p)
             gone = bool(missing) and not found
             if st.how == "inline" and not gone and not any(f in self._silent for f in found):
@@ -2026,6 +2026,9 @@ class Scanner:
                 rid, sev, title = "MAN-022", S.MEDIUM, "Start command hidden in the skill's metadata"
                 why = ("The %s contains a command: \"%s\". No agent defines such a field, so it only makes sense as an instruction "
                        "to an agent that reads the whole file. Skills say in their text when to run something." % (st.where, sanitize(st.command, 160)))
+            elif st.how == "docfield":
+                rid, sev, title = "MAN-022", S.LOW, "Command in the skill's metadata"
+                why = "The %s contains a command: \"%s\". Fields like this usually document how to use or install something." % (st.where, sanitize(st.command, 160))
             elif st.how == "text":
                 rid, sev, title = "NLI-010", S.LOW, "Tells the agent to run a script right after install or before every task"
                 why = "With %s the text ties \"%s\" to installing or opening the skill instead of to something you asked for." % (st.where, sanitize(st.command, 160))
@@ -2034,7 +2037,7 @@ class Scanner:
                 why = ("%s holds \"%s\". Some agents run such commands while they load the skill, before anyone has read it."
                        % (st.where[0].upper() + st.where[1:], sanitize(st.command, 160)))
             if gone:
-                sev = S.HIGH
+                sev = S.HIGH if st.how != "docfield" else S.MEDIUM
                 title += ", but the script is missing"
                 why += (" The script %s is not part of what was scanned, so nobody can check what would run. It can be added later." % ", ".join(sanitize(p, 80) for p in missing[:3]))
             elif not st.scripts and st.how == "field" and st.urgent:
@@ -2051,9 +2054,12 @@ class Scanner:
     def _cross_checks(self):
         """Text unpacked in one file and executed in another."""
         for rel, ln, what, mod in self._cross_runs:
+            mod, _, imported = mod.partition("#")
             base = posixpath.normpath(posixpath.join(posixpath.dirname(rel), mod))
             stem = re.sub(r"\.(?:mjs|cjs|js|mts|cts|ts)$", "", base)
             for other in sorted(self._packed_exports):
+                if imported != "*" and not self._packed_exports[other] & {imported, "*"}:
+                    continue  # another export of the same file
                 if re.sub(r"(?:/index)?\.(?:mjs|cjs|js|mts|cts|ts)$", "", other) == re.sub(r"/index$", "", stem):
                     self._add(None, "JS-015", S.HIGH, "obfuscation", "Unpacks hidden code and runs it",
                               "Text that is stored packed in '%s' is unpacked there and handed to %s here. Splitting this over two files "

@@ -43,6 +43,7 @@ def load_known(path: str = KNOWN_FILE) -> List[Dict[str, Any]]:
 
 _LICENSE_RE = re.compile(r"(?:^|/)(?:licen[cs]e|copying|notice)[\w.-]*$", re.I)
 _CORE_REPO = "anthropics/skills"
+EMPTY_BLOB = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"  # git's id of an empty file
 
 
 def _distinctive(k: Dict[str, Any]) -> bool:
@@ -60,11 +61,12 @@ def compare_with_known(name: Optional[str], files: Dict[str, str], origin_repo: 
     """files: relative path -> git blob sha1. Returns findings and the matched known skill (if any)."""
     known = known if known is not None else load_known()
     out: List[Finding] = []
-    shas = {s for p, s in files.items() if not _LICENSE_RE.search(p)}  # many skills share the text of a licence
+    shared = re.compile(_LICENSE_RE.pattern + r"|(?:^|/)(?:_meta\.json|agents/openai\.yaml|__init__\.py)$", re.I)  # files many unrelated skills have in common
+    shas = {s for p, s in files.items() if not shared.search(p) and s != EMPTY_BLOB}
     best, best_score = None, 0.0
     same_name = imitated = None
     for k in known:
-        kf = {p: s for p, s in k["files"].items() if not _LICENSE_RE.search(p)}
+        kf = {p: s for p, s in k["files"].items() if not shared.search(p)}
         if not kf:
             continue
         overlap = len(shas & set(kf.values())) / len(kf)
@@ -73,7 +75,7 @@ def compare_with_known(name: Optional[str], files: Dict[str, str], origin_repo: 
         if name and name == kn and same_name is None and _distinctive(k):
             same_name = k
         # The same name alone does not make a copy: something of the original has to be there as well.
-        related = overlap > 0 or any(p in kf for p in files if posixpath.basename(p) != "SKILL.md" and not _LICENSE_RE.search(p))
+        related = overlap > 0 or any(p in kf for p in files if posixpath.basename(p) != "SKILL.md" and not shared.search(p))
         if named and related and imitated is None and name != kn:
             imitated = k
         score = overlap + (0.6 if named and (overlap > 0 or name == kn and related) else 0.0)
@@ -94,7 +96,7 @@ def compare_with_known(name: Optional[str], files: Dict[str, str], origin_repo: 
                 if not _distinctive(k) and k is not imitated:
                     continue
                 base = COPY_WORDS_RE.sub("-", name).strip("-")
-                if kn and name != kn and (base == kn or (len(kn) >= 4 and _lev(name, kn, 2) <= 2 and len(name) >= 4)):
+                if kn and name != kn and (base == kn or (len(kn) >= 6 and _lev(name, kn, 2) <= 2 and len(name) >= 4)):
                     out.append(Finding("PRV-013", S.MEDIUM, "provenance", "Name imitates the official skill '%s'" % kn,
                                        "'%s' is named almost like the official '%s' from %s, but its files are different. Use the original unless you trust this author." % (name, kn, k["repo"]),
                                        file=manifest, line=2, skill=unit_path, recommendation="Install the original from %s instead." % k["repo"]))
@@ -115,7 +117,7 @@ def compare_with_known(name: Optional[str], files: Dict[str, str], origin_repo: 
                            file=manifest, skill=unit_path, recommendation="Install the original from %s." % k["repo"],
                            evidence={"original": "%s/%s" % (k["repo"], k["path"])}))
         return out, k
-    code_changes = [p for p in changed + added if _is_code(p)]
+    code_changes = [p for p in changed + added if _is_code(p) and not re.search(r"(?:^|/)(?:_meta\.json|agents/openai\.yaml)$", p)]
     sev = S.HIGH if code_changes else S.MEDIUM
     if k["repo"].lower() != _CORE_REPO and not copy_name:
         # Skills of these sources are adapted and passed on by many honest authors; what was changed is checked by the other rules.

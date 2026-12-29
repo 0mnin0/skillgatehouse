@@ -377,6 +377,13 @@ class _Analyzer(ast.NodeVisitor):
                 t.add("secret-path")
         return t
 
+    def _fixed_program(self, cmd, shell: bool, fn: str) -> Optional[str]:
+        """Name of the program if an argument list starts with a fixed, ordinary program that does not run its arguments as code."""
+        if shell or fn in SHELL_STR_CALLS or not isinstance(cmd, (ast.List, ast.Tuple)) or len(cmd.elts) < 2:
+            return None
+        first = cmd.elts[0]
+        return first.value if isinstance(first, ast.Constant) and first.value in _PLAIN_PROGRAMS else None
+
     def is_own_file(self, node, depth: int = 0) -> bool:
         """True if the expression is the path of the script itself (not of its folder or a file next to it)."""
         if depth > 6:
@@ -433,7 +440,11 @@ class _Analyzer(ast.NodeVisitor):
 
     def visit_FunctionDef(self, node):
         self.func_depth += 1
+        own = set(self.own)
+        a = node.args
+        self.own -= {x.arg for x in a.posonlyargs + a.args + a.kwonlyargs}  # a parameter is not the global of the same name
         self.generic_visit(node)
+        self.own = own
         self.func_depth -= 1
 
     visit_AsyncFunctionDef = visit_FunctionDef
@@ -605,7 +616,11 @@ class _Analyzer(ast.NodeVisitor):
                 built = self.build_how(cmd) if not isinstance(cmd, ast.Constant) else ""
                 self.res.constructed.append((line, text, "command for " + fn + (" built with " + built if built else "")))
             t = self.expr_taint(cmd) if cmd is not None else set()
-            if "remote" in t or "decoded" in t:
+            program = self._fixed_program(cmd, shell_true, fn)
+            if ("remote" in t or "decoded" in t) and program:
+                self.res.add("PY-021", S.MEDIUM, "execution", "Passes text from the network to a command",
+                             "%s runs %s with an argument that is downloaded or decoded at runtime. The program itself is fixed; check what the argument can change." % (fn, program), line, fn)
+            elif "remote" in t or "decoded" in t:
                 self.res.add("PY-005", S.CRITICAL, "download-exec", "Runs a command that came from the network or was decoded",
                              "The command passed to %s is downloaded or decoded at runtime." % fn, line, fn)
             elif (shell_true or fn in SHELL_STR_CALLS) and cmd is not None and cmd_val is None:
@@ -613,7 +628,7 @@ class _Analyzer(ast.NodeVisitor):
                              "A shell command is assembled from variables; what it runs cannot be checked in advance.", line, fn)
             else:
                 inp = kw.get("input")
-                if inp is not None and self.expr_taint(inp) & {"remote", "decoded"} and _INTERPRETER_RE.search(str(cmd_val or "")):
+                if inp is not None and self.expr_taint(inp) & {"remote", "decoded"} and _INTERPRETER_RE.search(str(cmd_val or "")) and not _SCRIPT_ARG_RE.search(str(cmd_val or "")):
                     self.res.add("PY-005", S.CRITICAL, "download-exec", "Runs a command that came from the network or was decoded",
                                  "%s starts an interpreter and feeds it text that is downloaded or decoded at runtime." % fn, line, fn)
             if fn.startswith("ctypes") or fn.startswith("win32api"):
@@ -819,6 +834,8 @@ _NOT_PUBLIC_IP4 = re.compile(r"(?:127\.|10\.|0\.|192\.168\.|172\.(?:1[6-9]|2\d|3
 _RESOLVERS = {"8.8.8.8", "8.8.4.4", "1.1.1.1", "1.0.0.1", "9.9.9.9", "149.112.112.112", "208.67.222.222", "208.67.220.220"}
 
 
+_PLAIN_PROGRAMS = {"git", "gh", "magick", "convert", "identify", "ffmpeg", "ffprobe", "sips", "cwebp", "pdftotext", "exiftool", "open", "xdg-open", "notify-send", "echo"}
+_SCRIPT_ARG_RE = re.compile(r"\s[\w./~-]+\.(?:py|[mc]?[jt]s|sh|rb|pl|php)(?:\s|$)")  # "python3 plot.py": the named script reads the input
 _INTERPRETER_RE = re.compile(r"(?:^|[/\\\s])(?:node|deno|bun|bash|sh|zsh|python[\d.]*|pwsh|powershell|cmd|perl|ruby|php|osascript)(?:\.exe)?(?:\s|$)", re.I)
 
 

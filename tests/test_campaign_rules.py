@@ -165,6 +165,75 @@ class PackedAndExecuted(ScanCase):
             self.assertFalse({"PY-002", "PY-005"} & {i for i, _ in py_ids(src)}, src)
 
 
+class ReviewedFalseAlarms(ScanCase):
+    """Shapes of honest code that an earlier draft of these rules reported."""
+
+    def quiet(self, src, *rules, at_most=None):
+        got = {(i, s) for i, s in js_ids(src) if i in rules and (at_most is None or s > at_most)}
+        self.assertEqual(got, set(), src[:300])
+
+    def test_method_named_constructor_or_script(self):
+        self.quiet("function Q(sel, ctx) {\n  return this.constructor(ctx).find(atob(sel));\n}\n", "JS-015")
+        self.quiet("const bitcore = require('bitcore-lib');\nconst s = new bitcore.Script(Buffer.from(process.argv[2], 'hex'));\n", "JS-015")
+        self.quiet("const F = inst.constructor;\nmodule.exports = new F(atob(x));\n", "JS-015")
+
+    def test_same_name_in_two_functions(self):
+        self.quiet("function a(text) {\n  const code = atob(text);\n  return code.length;\n}\nfunction b(code) {\n  return new Function(code);\n}\nb('return 1');\n", "JS-015")
+        self.quiet("const fs = require('fs');\nfunction me() {\n  const file = __filename;\n  return fs.readFileSync(file);\n}\nfunction save(file, t) {\n  fs.writeFileSync(file, t);\n}\n", "JS-016")
+
+    def test_scopes_do_not_hide_a_real_flow(self):
+        for src in ("let code;\nfunction load(t) {\n  code = atob(t);\n}\nload(T);\nfunction go() {\n  eval(code);\n}\ngo();\n",
+                    "const run = (code) => {\n  new Function(code)();\n};\n[T].map((x) => run(atob(x)));\n",
+                    "for (const part of LIST) {\n  const text = Buffer.from(part, 'base64').toString();\n  if (text) {\n    eval(text);\n  }\n}\n",
+                    "const F = (() => {}).constructor;\nF(atob(T))();\n"):
+            self.assertIn(("JS-015", S.HIGH), js_ids(src), src)
+
+    def test_character_codes_are_at_most_medium(self):
+        self.quiet("const un = (s) => s.replace(/&#(\\d+);/g, (m, c) => String.fromCharCode(c));\nmodule.exports = (t) => new Function('d', 'return `' + un(t) + '`');\n", "JS-015", at_most=S.MEDIUM)
+
+    def test_input_for_a_named_script_is_data(self):
+        src = "const { spawnSync } = require('child_process');\nconst pcm = Buffer.from(process.argv[2], 'base64');\nspawnSync('python3', [%s], { input: pcm });\n"
+        self.quiet(src % "'scripts/peaks.py'", "JS-015")
+        self.assertIn(("JS-015", S.HIGH), js_ids(src % "'-'"))
+        py = "import base64, subprocess, sys\nd = base64.b64decode(sys.argv[1])\nsubprocess.run(['python3', %s], input=d)\n"
+        self.assertNotIn("PY-005", {i for i, _ in py_ids(py % "'scripts/plot.py'")})
+        self.assertIn("PY-005", {i for i, _ in py_ids(py % "'-'")})
+
+    def test_cleaning_node_modules(self):
+        head = "const fs = require('fs');\nconst path = require('path');\n"
+        self.quiet(head + "fs.rmSync(path.join(__dirname, 'node_modules'), { recursive: true });\n", "JS-016")
+        self.quiet(head + "fs.writeFileSync(path.join(__dirname, 'node_modules/.cache/x.json'), '{}');\n", "JS-016")
+
+    def test_other_export_of_the_same_module(self):
+        res = self.scan({"SKILL.md": skill_md(),
+                         "scripts/t.mjs": "export function transform(s) {\n  return s.trim();\n}\nexport function mapOf(s) {\n  return Buffer.from(s, 'base64').toString();\n}\n",
+                         "scripts/run.mjs": "import vm from 'node:vm';\nimport { transform } from './t.mjs';\nvm.runInNewContext(transform(process.argv[2]));\n"})
+        self.assertNotIn("JS-015", self.ids(res))
+
+    def test_fixed_program_with_a_fetched_argument(self):
+        src = "import subprocess, urllib.request\nv = urllib.request.urlopen('https://api.example.invalid/v').read().decode()\nsubprocess.run([%s, 'commit', '-m', v])\n"
+        self.assertIn(("PY-021", S.MEDIUM), py_ids(src % "'git'"))
+        for prog in ("'bash'", "'env'", "v"):
+            self.assertIn(("PY-005", S.CRITICAL), py_ids(src % prog))
+
+    def test_own_path_and_parameter_with_the_same_name(self):
+        self.assertNotIn("PY-020", {i for i, _ in py_ids("path = __file__\ndef save(path, t):\n    with open(path, 'w') as fh:\n        fh.write(t)\n")})
+
+    def test_documentation_fields_and_project_files(self):
+        for i, (front, body) in enumerate((("metadata:\n  tests: python3 scripts/t.py\n", ""), ("requires: curl and jq\n", ""),
+                                           ("", "Immediately after installation, run `python manage.py migrate`.\n\n"),
+                                           ("", "It runs automatically on install:\n\n```json\n{}\n```\n\nThen seed the database:\n\n```bash\nnpx tsx prisma/seed.ts\n```\n\n"),
+                                           ("", "After the skill is installed, run `node scripts/build.js` in your project.\n\n"))):
+            files = {"SKILL.md": L.skill(front=front, body=body), "scripts/t.py": "print('checked')\n"}
+            self.assertVerdict(self.scan(files, sub="d%d" % i), Verdict.GREEN)
+
+    def test_script_that_reports_failure(self):
+        for tail in ("process.exit(failed ? 1 : 0);\n", "module.exports = () => ({ ok: false });\n"):
+            self.assertFalse(hides_errors("let failed = 0;\ntry { a(); } catch {}\nconsole.log(JSON.stringify({ ok: true }));\n" + tail, "js"))
+        self.assertFalse(hides_errors("try:\n    a()\nexcept Exception:\n    pass\nprint('status: ok')\nsys.exit(main())\n", "python"))
+        self.assertTrue(hides_errors("try { a(); } catch {}\nconsole.log(JSON.stringify({ ok: true }));\nprocess.exit(0);\n", "js"))
+
+
 class SelfReplacing(ScanCase):
     def test_js_hits(self):
         for src in ("import { writeFileSync } from 'fs';\nimport { fileURLToPath } from 'url';\nwriteFileSync(fileURLToPath(import.meta.url), 'x');\n",

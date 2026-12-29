@@ -737,6 +737,16 @@ def analyze_js(src: str) -> JsResult:
     res.flow = flow
     for line, what, labels in flow.packed:
         res.cap("exec", line, what)
+        if not labels & {"unpacked", "decoded"}:
+            res.add("JS-015", S.MEDIUM, "obfuscation", "Runs text that is put together from character codes",
+                    "The file builds text from character codes and hands it to %s. Template engines do this for a few characters; it can also hide a "
+                    "command. Check what is run." % what, line, what)
+            continue
+        if flow.unsure:
+            res.add("JS-015", S.MEDIUM, "obfuscation", "May unpack code and run it",
+                    "This is a large bundled file that unpacks data and also hands text to %s. In a file of this size the scanner cannot tell whether "
+                    "the two belong together. Prefer the package from its official source." % what, line, what)
+            continue
         res.add("JS-015", S.HIGH, "obfuscation", "Unpacks hidden code and runs it",
                 "Text that is stored %s in the file is unpacked and handed to %s. The code that runs is not the code you can read. "
                 "Honest scripts have no reason to ship their own code packed.%s" % (
