@@ -159,6 +159,8 @@ class _Analysis:
         """What the expression toks[a:b] is made of."""
         toks = self.toks
         out: Set[str] = set()
+        if b - a >= 2 and toks[b - 1].v in ("length", "byteLength", "size") and _p(toks[b - 2], "."):
+            return out  # a number
         j = a
         while j < b:
             t = toks[j]
@@ -439,8 +441,8 @@ class _Analysis:
 def analyze_flow(toks, modules: Dict[str, str]) -> Flow:
     res = Flow()
     words = {t.v for t in toks if t.t == "id"}
-    writes = bool(words & set(_WRITE)) or any(w in words for w in ("writeFile", "writeFileSync"))
-    has_self = bool(words & {"__filename", "meta", "argv", "filename"})
+    writes = bool(words & set(_WRITE))
+    has_self = bool(words & {"__filename", "__dirname", "meta", "argv", "filename"})
     packs = bool(words & (DECOMPRESS | DECODE)) or any(t.t == "str" and t.esc == 2 for t in toks) or ("from" in words and any(t.t == "str" and t.v.lower() in _ENCODINGS for t in toks))
     local = any(t.t == "str" and t.v.startswith("./") for t in toks) and bool(words & (_EVAL | _VM | {"_compile"}))
     if not (packs or local or (writes and has_self)):
@@ -539,7 +541,7 @@ def analyze_flow(toks, modules: Dict[str, str]) -> Flow:
                         break
         if an.lookup("module.exports", 0) & {"unpacked", "decoded"}:
             res.exports_packed = True
-    if writes and has_self or writes and "__dirname" in words:
+    if writes and has_self:
         an.own_paths()
         for i in an.calls:
             name, _ = callee(toks, i)

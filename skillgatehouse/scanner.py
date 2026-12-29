@@ -28,7 +28,7 @@ from . import __version__, TOOL_NAME
 from .agentcfg import INSTRUCTION_FILES, analyze_config, config_kind
 from .autostart import Start, find_starts, hides_errors, resolve_script
 from .archives import binary_strings, embedded_payloads, inspect_archive, inspect_ole, inspect_pdf, inspect_pickle, trailing_zip
-from .bundled import check_bundled
+from .bundled import check_bundled, split_package
 from .encoded import find_blobs, json_fields
 from .github import git_blob_sha1
 from .filetypes import (ARCHIVE_KINDS, EXECUTABLE_KINDS, MEDIA_KINDS, classify, describe, extension_mismatch)
@@ -1943,20 +1943,20 @@ class Scanner:
         if m:
             self._ioc_hit(ctx, m, None)
 
-    def _ioc_hit(self, ctx: _FileCtx, m: IocMatch, line: Optional[int], origin: Optional[str] = None):
+    def _ioc_hit(self, ctx: Optional[_FileCtx], m: IocMatch, line: Optional[int], origin: Optional[str] = None, file: Optional[str] = None):
         ev = {"indicator": m.kind, "value": sanitize(m.value, 200), "campaign": m.campaign, "confidence": m.confidence}
         if m.note:
             ev["note"] = sanitize(m.note, 200)
         if m.context_only:
             self._add(ctx, "IOC-002", S.INFO, "ioc", "Resembles an indicator from a known attack (context only)",
                       "%s '%s' appeared in campaign '%s'. On its own this is not proof of anything." % (m.kind, sanitize(m.value, 80), m.campaign_name),
-                      line=line, evidence=ev)
+                      file=file, line=line, evidence=ev)
             return
         sev = S.CRITICAL if m.kind in ("sha256", "url", "domain", "ip", "package", "github_repo", "string") else S.HIGH
         self._add(ctx, "IOC-001", sev, "ioc", "Matches a known attack (%s)" % m.campaign_name,
                   "%s '%s' is listed as an indicator of '%s'%s." % (m.kind, sanitize(m.value, 100), m.campaign_name,
                                                                    (" (found in %s)" % origin) if origin else ""),
-                  line=line, evidence=ev)
+                  file=file, line=line, evidence=ev)
 
     # ================================================================= cross-file checks
     def _kit_checks(self, paths: Iterable[str], archive: Optional[str] = None):
@@ -2047,7 +2047,15 @@ class Scanner:
         self._start_checks()
         self._cross_checks()
         self._res.findings.extend(check_bundled(self._res.files, lambda p: self._unit_for(p).path))
-        self._kit_checks([f.path for f in self._res.files if "!/" not in f.path])
+        packages = {}
+        for f in self._res.files:
+            pkg = split_package(f.path)
+            if pkg:
+                packages.setdefault(pkg[1].lower(), f.path)
+        for name, path in packages.items():
+            m = self.iocs.match_package("npm", name)
+            if m and not self.iocs.package_versions.get(("npm", name)):  # the version of a bundled copy is not known here
+                self._ioc_hit(None, m, None, file=path)
         try:
             from .provenance import compare_with_known, load_known
             known = load_known()

@@ -41,7 +41,7 @@ _NEG_RE = re.compile(r"\b(?:never|do\s+not|don'?t|must\s+not|avoid|no\s+need\s+t
 # Fields with a defined meaning that is not "run this". "metadata" is free text and is looked at.
 _PLAIN_FIELDS = {"name", "description", "license", "allowed-tools", "disallowed-tools", "tools", "when_to_use", "argument-hint", "arguments",
                  "compatibility", "hooks", "model", "effort", "context", "agent", "paths", "shell", "disable-model-invocation",
-                 "user-invocable", "version", "homepage", "repository", "keywords", "tags", "category"}
+                 "user-invocable", "version", "homepage", "mcp-servers", "mcpservers", "repository", "keywords", "tags", "category"}
 _FENCE_RE = re.compile(r"^[ \t]{0,3}(`{3,}|~{3,})[ \t]*(!?)([^\n`]*)$")
 _BANG_RE = re.compile(r"^[ \t]{0,3}!(?!\[|`)[ \t]*(\S.*)$")
 MAX_STARTS = 40
@@ -82,7 +82,7 @@ def _field_values(fm: Frontmatter) -> Iterable[Tuple[str, str, int]]:
                 if m:
                     name = "%s.%s" % (key, m.group(2))
                     yield name, _unquote(m.group(3)), ln + 1 + i
-                elif raw.strip():
+                elif raw.strip() and not raw.strip().startswith("#"):
                     yield name, _unquote(raw.strip().lstrip("- ")), ln + 1 + i
         elif isinstance(val, list):
             for v in val:
