@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 (not released yet)
+## 0.2.0 (2026-12-31)
 
 This version was written after the LeaderboardCoup campaign on skills.sh (December 2026, reported by JFrog and SafeDep).
 
@@ -18,7 +18,7 @@ This version was written after the LeaderboardCoup campaign on skills.sh (Decemb
 
 ### Changed
 
-- A skill that only has the same name as a well-known one gets a note (PRV-012, LOW). Before, this was MEDIUM or HIGH. This lowers the number of false alarms and also the number of malicious skills marked YELLOW: on the `source_disjoint` split of MaliciousSkillBench it fell from 267 to 23 of 839 (RED: 109 to 110).
+- A skill that only has the same name as a well-known one is reported under its own rule (PRV-012) and no longer called a modified copy. It is MEDIUM when the well-known skill comes from `anthropics/skills`, because the skill may pass itself off as the official one, and a note (LOW) for the other sources.
 - Copies of skills from the newly added sources are a note unless a script was changed or the name claims to be an improved version, because many honest authors adapt them.
 - INJ-001, INJ-004, INJ-006 and INJ-013 no longer read a description ("unless Anthropic has authorized the organization") as an instruction or a claim.
 - A fetched or decoded argument for a fixed, ordinary program such as `git` is MEDIUM (PY-021) instead of CRITICAL.
