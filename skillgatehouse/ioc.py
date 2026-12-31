@@ -90,7 +90,8 @@ class IocDb:
         def meta(e, ctx=False):
             note = e.get("note", "") if isinstance(e, dict) else ""
             co = bool(e.get("context_only")) if isinstance(e, dict) else False
-            return (cid, cname, str(note)[:200], co or ctx, conf)
+            own = str(e.get("confidence") or conf)[:20] if isinstance(e, dict) else conf  # a value can be less certain than its campaign
+            return (cid, cname, str(note)[:200], co or ctx, own)
 
         def entries(key):
             v = ind.get(key)
@@ -98,13 +99,22 @@ class IocDb:
                 return []
             return [(e.get("value") if isinstance(e, dict) else e, e) for e in v if (isinstance(e, dict) and isinstance(e.get("value"), str)) or isinstance(e, str)]
 
+        def compact(key):
+            """Long lists: plain strings, or groups {"values": [...], "source": ..., "confidence": ..., "note": ...}."""
+            lst = ind.get(key) if isinstance(ind.get(key), list) else []
+            yield [e.lower() for e in lst if isinstance(e, str)], (cid, cname, "", False, conf)
+            for e in lst:
+                if isinstance(e, dict) and isinstance(e.get("values"), list):
+                    yield [v.lower() for v in e["values"] if isinstance(v, str)], meta(e)
+
+        for values, m in compact("sha256_compact"):
+            self.sha256.update(dict.fromkeys(values, m))
+        for values, m in compact("github_repos_compact"):
+            self.repos.update(dict.fromkeys(values, m))
         for v, e in entries("sha256"):
             self.sha256[v.lower()] = meta(e)
         for v, e in entries("sha256_context"):
             self.sha256[v.lower()] = meta(e, True)
-        for v in ind.get("sha256_compact", []) if isinstance(ind.get("sha256_compact"), list) else []:
-            if isinstance(v, str):
-                self.sha256[v.lower()] = (cid, cname, "", False, conf)
         for v, e in entries("domains"):
             self.domains[refang(v).lower().strip(".")] = meta(e)
         for v, e in entries("ips"):
@@ -113,9 +123,6 @@ class IocDb:
             self.urls[refang(v).lower().rstrip("/")] = meta(e)
         for v, e in entries("github_repos"):
             self.repos[v.lower()] = meta(e)
-        for v in ind.get("github_repos_compact", []) if isinstance(ind.get("github_repos_compact"), list) else []:
-            if isinstance(v, str):
-                self.repos[v.lower()] = (cid, cname, "", False, conf)
         for v, e in entries("github_accounts"):
             self.accounts[v.lower()] = meta(e)
         for v, e in entries("filenames"):
@@ -232,10 +239,22 @@ class IocDb:
         return self._m("github_account", owner, meta) if meta else None
 
 
+_default_db: Optional[IocDb] = None  # the bundled list is read once per process; nobody changes a loaded list
+
+
 def load_db(extra_files: Iterable[str] = (), use_default: bool = True) -> IocDb:
+    global _default_db
+    extra = list(extra_files)
+    if use_default and not extra:
+        if _default_db is None:
+            db = IocDb()
+            if os.path.exists(DEFAULT_FILE):
+                db.load(DEFAULT_FILE)
+            _default_db = db
+        return _default_db
     db = IocDb()
     if use_default and os.path.exists(DEFAULT_FILE):
         db.load(DEFAULT_FILE)
-    for f in extra_files:
-        db.load(f)
+    for p in extra:
+        db.load(p)
     return db

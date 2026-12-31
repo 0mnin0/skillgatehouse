@@ -1,0 +1,307 @@
+{
+ "schema": 1,
+ "updated": "2026-12-29",
+ "about": "npm packages whose published files contain no program code, only JSON, CSS, text or type declarations (.d.ts). Checked by listing the files of the named version on registry.npmjs.org. A bundled copy of one of them that contains code is not the original.",
+ "scopes": [
+  {
+   "scope": "@tsconfig/",
+   "contains": "tsconfig JSON files",
+   "source": "https://github.com/tsconfig/bases"
+  },
+  {
+   "scope": "@types/",
+   "contains": "type declarations (.d.ts)",
+   "source": "https://github.com/DefinitelyTyped/DefinitelyTyped"
+  }
+ ],
+ "packages": [
+  {
+   "name": "@octokit/openapi-types",
+   "version": "30.0.0",
+   "files": 4,
+   "source": "https://registry.npmjs.org/@octokit/openapi-types"
+  },
+  {
+   "name": "@octokit/openapi-webhooks-types",
+   "version": "12.2.1",
+   "files": 4,
+   "source": "https://registry.npmjs.org/@octokit/openapi-webhooks-types"
+  },
+  {
+   "name": "@tsconfig/bun",
+   "version": "1.0.12",
+   "files": 4,
+   "source": "https://registry.npmjs.org/@tsconfig/bun"
+  },
+  {
+   "name": "@tsconfig/create-react-app",
+   "version": "2.0.12",
+   "files": 4,
+   "source": "https://registry.npmjs.org/@tsconfig/create-react-app"
+  },
+  {
+   "name": "@tsconfig/cypress",
+   "version": "1.0.6",
+   "files": 4,
+   "source": "https://registry.npmjs.org/@tsconfig/cypress"
+  },
+  {
+   "name": "@tsconfig/deno",
+   "version": "1.0.15",
+   "files": 4,
+   "source": "https://registry.npmjs.org/@tsconfig/deno"
+  },
+  {
+   "name": "@tsconfig/docusaurus",
+   "version": "2.0.10",
+   "files": 4,
+   "source": "https://registry.npmjs.org/@tsconfig/docusaurus"
+  },
+  {
+   "name": "@tsconfig/esm",
+   "version": "1.0.5",
+   "files": 4,
+   "source": "https://registry.npmjs.org/@tsconfig/esm"
+  },
+  {
+   "name": "@tsconfig/next",
+   "version": "2.0.7",
+   "files": 4,
+   "source": "https://registry.npmjs.org/@tsconfig/next"
+  },
+  {
+   "name": "@tsconfig/node-lts",
+   "version": "26.0.1",
+   "files": 4,
+   "source": "https://registry.npmjs.org/@tsconfig/node-lts"
+  },
+  {
+   "name": "@tsconfig/node16",
+   "version": "16.1.10",
+   "files": 4,
+   "source": "https://registry.npmjs.org/@tsconfig/node16"
+  },
+  {
+   "name": "@tsconfig/node18",
+   "version": "18.2.8",
+   "files": 4,
+   "source": "https://registry.npmjs.org/@tsconfig/node18"
+  },
+  {
+   "name": "@tsconfig/node20",
+   "version": "20.1.11",
+   "files": 4,
+   "source": "https://registry.npmjs.org/@tsconfig/node20"
+  },
+  {
+   "name": "@tsconfig/node22",
+   "version": "22.0.8",
+   "files": 4,
+   "source": "https://registry.npmjs.org/@tsconfig/node22"
+  },
+  {
+   "name": "@tsconfig/node24",
+   "version": "24.0.6",
+   "files": 4,
+   "source": "https://registry.npmjs.org/@tsconfig/node24"
+  },
+  {
+   "name": "@tsconfig/nuxt",
+   "version": "2.0.6",
+   "files": 4,
+   "source": "https://registry.npmjs.org/@tsconfig/nuxt"
+  },
+  {
+   "name": "@tsconfig/react-native",
+   "version": "3.0.10",
+   "files": 4,
+   "source": "https://registry.npmjs.org/@tsconfig/react-native"
+  },
+  {
+   "name": "@tsconfig/recommended",
+   "version": "1.0.14",
+   "files": 4,
+   "source": "https://registry.npmjs.org/@tsconfig/recommended"
+  },
+  {
+   "name": "@tsconfig/remix",
+   "version": "2.0.8",
+   "files": 4,
+   "source": "https://registry.npmjs.org/@tsconfig/remix"
+  },
+  {
+   "name": "@tsconfig/strictest",
+   "version": "2.0.9",
+   "files": 4,
+   "source": "https://registry.npmjs.org/@tsconfig/strictest"
+  },
+  {
+   "name": "@tsconfig/svelte",
+   "version": "5.0.9",
+   "files": 4,
+   "source": "https://registry.npmjs.org/@tsconfig/svelte"
+  },
+  {
+   "name": "@tsconfig/vite-react",
+   "version": "8.1.2",
+   "files": 4,
+   "source": "https://registry.npmjs.org/@tsconfig/vite-react"
+  },
+  {
+   "name": "@types/bun",
+   "version": "1.5.0",
+   "files": 5,
+   "source": "https://registry.npmjs.org/@types/bun"
+  },
+  {
+   "name": "@types/chai",
+   "version": "5.2.3",
+   "files": 6,
+   "source": "https://registry.npmjs.org/@types/chai"
+  },
+  {
+   "name": "@types/debug",
+   "version": "4.1.13",
+   "files": 5,
+   "source": "https://registry.npmjs.org/@types/debug"
+  },
+  {
+   "name": "@types/estree",
+   "version": "1.0.11",
+   "files": 6,
+   "source": "https://registry.npmjs.org/@types/estree"
+  },
+  {
+   "name": "@types/express",
+   "version": "5.0.6",
+   "files": 5,
+   "source": "https://registry.npmjs.org/@types/express"
+  },
+  {
+   "name": "@types/hast",
+   "version": "3.0.5",
+   "files": 5,
+   "source": "https://registry.npmjs.org/@types/hast"
+  },
+  {
+   "name": "@types/jest",
+   "version": "30.0.0",
+   "files": 5,
+   "source": "https://registry.npmjs.org/@types/jest"
+  },
+  {
+   "name": "@types/json-schema",
+   "version": "7.0.15",
+   "files": 5,
+   "source": "https://registry.npmjs.org/@types/json-schema"
+  },
+  {
+   "name": "@types/lodash",
+   "version": "4.17.28",
+   "files": 711,
+   "source": "https://registry.npmjs.org/@types/lodash"
+  },
+  {
+   "name": "@types/mdast",
+   "version": "4.0.4",
+   "files": 5,
+   "source": "https://registry.npmjs.org/@types/mdast"
+  },
+  {
+   "name": "@types/mocha",
+   "version": "10.0.10",
+   "files": 5,
+   "source": "https://registry.npmjs.org/@types/mocha"
+  },
+  {
+   "name": "@types/ms",
+   "version": "2.1.0",
+   "files": 5,
+   "source": "https://registry.npmjs.org/@types/ms"
+  },
+  {
+   "name": "@types/node",
+   "version": "26.6.12",
+   "files": 109,
+   "source": "https://registry.npmjs.org/@types/node"
+  },
+  {
+   "name": "@types/react",
+   "version": "19.3.4",
+   "files": 18,
+   "source": "https://registry.npmjs.org/@types/react"
+  },
+  {
+   "name": "@types/react-dom",
+   "version": "19.3.0",
+   "files": 19,
+   "source": "https://registry.npmjs.org/@types/react-dom"
+  },
+  {
+   "name": "@types/semver",
+   "version": "7.8.0",
+   "files": 50,
+   "source": "https://registry.npmjs.org/@types/semver"
+  },
+  {
+   "name": "@types/unist",
+   "version": "3.0.3",
+   "files": 5,
+   "source": "https://registry.npmjs.org/@types/unist"
+  },
+  {
+   "name": "@types/ws",
+   "version": "8.18.2",
+   "files": 6,
+   "source": "https://registry.npmjs.org/@types/ws"
+  },
+  {
+   "name": "@types/yargs",
+   "version": "17.0.35",
+   "files": 9,
+   "source": "https://registry.npmjs.org/@types/yargs"
+  },
+  {
+   "name": "@vue/tsconfig",
+   "version": "0.9.1",
+   "files": 9,
+   "source": "https://registry.npmjs.org/@vue/tsconfig"
+  },
+  {
+   "name": "csstype",
+   "version": "3.2.4",
+   "files": 5,
+   "source": "https://registry.npmjs.org/csstype"
+  },
+  {
+   "name": "normalize.css",
+   "version": "8.0.1",
+   "files": 5,
+   "source": "https://registry.npmjs.org/normalize.css"
+  },
+  {
+   "name": "spdx-exceptions",
+   "version": "2.5.0",
+   "files": 4,
+   "source": "https://registry.npmjs.org/spdx-exceptions"
+  },
+  {
+   "name": "spdx-license-ids",
+   "version": "3.0.24",
+   "files": 4,
+   "source": "https://registry.npmjs.org/spdx-license-ids"
+  },
+  {
+   "name": "type-fest",
+   "version": "6.0.3",
+   "files": 328,
+   "source": "https://registry.npmjs.org/type-fest"
+  },
+  {
+   "name": "undici-types",
+   "version": "8.14.1",
+   "files": 48,
+   "source": "https://registry.npmjs.org/undici-types"
+  }
+ ]
+}

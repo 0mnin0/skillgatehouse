@@ -189,7 +189,7 @@ def cmd_rules(args) -> int:
     from .injection import INJ_RULES
     for r in RULES + INJ_RULES:
         print("%-8s %-8s %-14s %s" % (r.id, r.severity.label, r.category, r.title))
-    print("\nFurther checks (not regex based): PY-*, JS-*, AGC-*, MAN-*, ARC-*, BIN-*, ENC-*, UNI-*, IOC-*, KIT-*, BEH-*, XSK-*, STG-*, LNK-*, FS-*, LIM-*.")
+    print("\nFurther checks (not regex based): PY-*, JS-*, AGC-*, MAN-*, NLI-*, PKG-*, CMB-*, ARC-*, BIN-*, ENC-*, UNI-*, IOC-*, KIT-*, BEH-*, XSK-*, STG-*, LNK-*, FS-*, LIM-*.")
     return 0
 
 

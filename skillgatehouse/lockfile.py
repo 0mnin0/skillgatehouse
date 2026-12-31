@@ -3,7 +3,7 @@
 Format (JSON, stable key order):
 {
   "lockfileVersion": 1,
-  "generator": "skillgatehouse 0.1.0",
+  "generator": "skillgatehouse 0.2.0",
   "skills": {
     "<name>": {
       "source": {"type": "github", "owner": "...", "repo": "...", "path": "...", "commit": "<40 hex>"} | {"type": "local", "path": "..."},
