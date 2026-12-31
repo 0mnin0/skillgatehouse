@@ -106,6 +106,24 @@ class NameCopies(ScanCase):
         self.assertEqual(self.ids("example-react-best-practices", {"SKILL.md": "a" * 40, "scripts/x.mjs": "b" * 40}), {("PRV-012", S.LOW)})
         self.assertEqual(self.ids("example-react-best-practices", {"SKILL.md": "a" * 40, "LICENSE": "3" * 40}), {("PRV-012", S.LOW)})
 
+    def test_name_of_an_official_skill_is_medium(self):
+        core = [dict(self.KNOWN[0], repo="anthropics/skills")]
+        for files in ({"SKILL.md": "a" * 40}, {"SKILL.md": "a" * 40, "scripts/x.mjs": "b" * 40}, {"SKILL.md": "a" * 40, "LICENSE": "3" * 40}):
+            f, _ = compare_with_known("example-react-best-practices", files, None, ".", core)
+            self.assertEqual([(x.rule_id, x.severity) for x in f], [("PRV-012", S.MEDIUM)])
+            self.assertIn("proves nothing", f[0].message)
+            self.assertIn("pass itself off as the official one", f[0].message)
+            for origin in ("anthropics/skills", "Anthropics/Skills"):
+                self.assertEqual(compare_with_known("example-react-best-practices", files, origin, ".", core)[0], [])
+
+    def test_names_from_the_bundled_list(self):
+        for name, repo, verdict in (("pdf", "anthropics/skills", Verdict.YELLOW), ("webapp-testing", "anthropics/skills", Verdict.YELLOW),
+                                    ("vercel-react-best-practices", "vercel-labs/agent-skills", Verdict.GREEN)):
+            self.assertIn(repo, {k["repo"] for k in load_known() if k["name"] == name})
+            res = self.scan({"SKILL.md": L.skill(name)}, sub=name)
+            self.assertVerdict(res, verdict)
+            self.assertIn("PRV-012", {f.rule_id for f in res.findings})
+
     def test_everyday_names_are_not_mentioned(self):
         for name in ("triage", "triage-pro", "trial"):
             self.assertEqual(self.ids(name, {"SKILL.md": "a" * 40}), set(), name)

@@ -96,9 +96,13 @@ def compare_with_known(name: Optional[str], files: Dict[str, str], origin_repo: 
         if same_name is not None:
             if origin_repo and origin_repo.lower() == same_name["repo"].lower():
                 return out, same_name
-            out.append(Finding("PRV-012", S.LOW, "provenance", "Has the name of a well-known skill ('%s')" % same_name["name"],
-                               "A skill with this name is published in %s, but none of its files are used here. Names are free to use, so this proves nothing. "
-                               "If you were looking for the well-known one, get it from there." % same_name["repo"],
+            core = same_name["repo"].lower() == _CORE_REPO
+            out.append(Finding("PRV-012", S.MEDIUM if core else S.LOW, "provenance",
+                               "Has the name of %s skill ('%s')" % ("an official" if core else "a well-known", same_name["name"]),
+                               ("The official skill with this name is published in %s, but none of its files are used here. The name alone proves nothing, "
+                                "but this skill may pass itself off as the official one. If you were looking for the official one, get it from there." if core else
+                                "A skill with this name is published in %s, but none of its files are used here. Names are free to use, so this proves nothing. "
+                                "If you were looking for the well-known one, get it from there.") % same_name["repo"],
                                file=manifest, line=2, skill=unit_path, recommendation="The well-known skill is in %s." % same_name["repo"]))
         elif name:
             for k in known:
